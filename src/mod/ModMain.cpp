@@ -123,6 +123,7 @@ private:
     StatsSnapshot mLastStats; // guarded by mMutex
     Actor const* mLastLocalPlayer = nullptr;
     bool mQueueProblemLogged = false;
+    std::optional<Clock::time_point> mStatsDueAt; // guarded by mMutex
 };
 
 Mod mod;
@@ -405,6 +406,18 @@ void Mod::afterFrame() {
         }
     }
 
+    bool statsDue = false;
+    {
+        std::lock_guard lock(mMutex);
+        if (mStatsDueAt && now >= *mStatsDueAt) {
+            mStatsDueAt.reset();
+            statsDue = true;
+        }
+    }
+    if (statsDue) {
+        for (auto& line : statsText()) queueMessage(std::move(line));
+    }
+
     std::deque<std::string> messages;
     {
         std::lock_guard lock(mMutex);
@@ -440,6 +453,23 @@ std::vector<std::string> Mod::statsText() {
         s = mLastStats;
     }
     if (s.frames == 0) return {"No statistics yet. Try again in a second."};
+    std::string actorsLine;
+    // Diagnostic: how many actors are loaded near the player, to compare with the number the
+    // render hook sees per frame. A large gap means entities are drawn through another path.
+    if (auto client = ll::service::getClientInstance()) {
+        if (auto* player = client->getLocalPlayer()) {
+            auto const& origin = player->getPosition();
+            std::size_t near = 0, total = 0;
+            for (Actor* actor : player->getLevel().getRuntimeActorList()) {
+                if (!actor || actor == player) continue;
+                ++total;
+                auto const& p = actor->getPosition();
+                double const dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
+                if (dx * dx + dy * dy + dz * dz <= 64.0 * 64.0) ++near;
+            }
+            actorsLine = fmt::format("Loaded actors: {} within 64 blocks, {} in total", near, total);
+        }
+    }
     double const f = static_cast<double>(s.frames);
     double const avgDrawUs = s.actorDrawCount ? s.actorDrawNs / 1000.0 / static_cast<double>(s.actorDrawCount) : 0;
     return {
@@ -454,9 +484,11 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
         fmt::format("Cost {:.3f} ms/frame ({:.0f} block lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
                     s.checkNs / 1e6 / f, s.rayLookups / f, s.budgetExhausted, avgDrawUs),
-        fmt::format("Frame {:.2f} ms = game update {:.2f} ms (world view {:.2f}, entity queue {:.2f}) + {:.2f} ms outside update | queue carried over {:.1f}/frame",
+        fmt::format("Frame {:.2f} ms = game update {:.2f} ms (world view {:.2f}, entity queue {:.2f}, rest {:.2f}) + {:.2f} ms outside update | queue carried over {:.1f}/frame",
                     s.seconds * 1000.0 / f, s.updateNs / 1e6 / f, s.worldPassNs / 1e6 / f, s.queueBuildNs / 1e6 / f,
+                    std::max(0.0, (s.updateNs - std::min(s.updateNs, s.worldPassNs + s.queueBuildNs)) / 1e6 / f),
                     std::max(0.0, s.seconds * 1000.0 / f - s.updateNs / 1e6 / f), s.queueCarried / f),
+        actorsLine,
     };
 }
 
@@ -496,23 +528,11 @@ bool Mod::handlePacket(Packet const& packet) {
         break;
     }
     case CommandKind::Stats: {
-        lines = statsText();
-        // Diagnostic: how many actors are loaded near the player, to compare with the number the
-        // render hook sees per frame. A large gap means entities are drawn through another path.
-        if (auto client = ll::service::getClientInstance()) {
-            if (auto* player = client->getLocalPlayer()) {
-                auto const& origin = player->getPosition();
-                std::size_t near = 0, total = 0;
-                for (Actor* actor : player->getLevel().getRuntimeActorList()) {
-                    if (!actor || actor == player) continue;
-                    ++total;
-                    auto const& p = actor->getPosition();
-                    double const dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
-                    if (dx * dx + dy * dy + dz * dz <= 64.0 * 64.0) ++near;
-                }
-                lines.push_back(fmt::format("Loaded actors: {} within 64 blocks, {} in total", near, total));
-            }
+        {
+            std::lock_guard lock(mMutex);
+            mStatsDueAt = Clock::now() + 3s;
         }
+        lines.push_back("Close the chat. Statistics for normal play follow in 3 s.");
         break;
     }
     case CommandKind::Bench: {
