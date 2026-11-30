@@ -82,4 +82,4 @@
 - MotionBlur の軽量化は別スレッドで進行中（ユーザー作業）。
 - 計測専用フックを追加（`ProfileHooks.cpp`、優先度 Highest、失敗しても無視）: `ClientInstance::$update`（ゲームロジック）、`GameRenderer::renderCurrentFrame`（描画全体）、`ScreenView::render`（UI 画面）、`MinecraftGame::endFrame`。`/stro stats` に「Inside: …」の行を追加。
 - `entityCulling.removeFromQueue`（既定 false）: 省く対象を ShadowOnly にする代わりに、キーと値のベクタを同時に詰めてキューから外す。影も消えるが処理は減る。キューが毎フレーム作り直されること（持ち越し 0）を実機で確認済みなので、外した要素が戻らなくなることはない。ModMenuBE に項目追加。
-- テスト 108 件成功、DLL ビルド成功（警告なし）。SHA-256 `97F303D4DE1F0366EF0A98FEFD00F90AAFD42E1D92185501E3C3D664DDD333BF`。ゲーム起動中のため未配置。
+- テスト 108 件成功、DLL ビルド成功（警告なし）。SHA-256 `97F303D4DE1F0366EF0A98FEFD00F90AAFD42E1D92185501E3C3D664DDD333BF`。2026-12-01 00:22 に配置（SHA-256 一致、差し替え前の EA658772… は `mod-backups\Strontium-20261201-002253`）。`removeFromQueue` は次回起動時に config.json へ自動追記される。
