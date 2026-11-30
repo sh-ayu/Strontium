@@ -100,3 +100,9 @@
 - 58 FPS、17.19 ms。UI 画面 8.52 ms のうち `ScreenView::render` のバニラ本体は 0.52 ms、他 Mod 分が 8.00 ms。TextComponent / SpriteComponent / InventoryItemRenderer / HudCursorRenderer はどれも 0.05 ms 未満。
 - LeviLamina の `BeforeUIRenderEvent` / `AfterUIRenderEvent` は `ScreenView::render` から発行される。インスタンスで購読している Mod: CameraOverhaul, ChatHeads, CombatFeed, HitDisplay, HotbarKeyLabels, ImmersiveHotbar, JavaChat, LightweightHud, LootBeams, MercuryUI, Neat, PearlTrajectory, RadialCommandMod, SoundRadar（DLL の文字列で確認）。
 - 対応: `/stro uiprofile` を追加。2 秒後から 5 秒間、UI 描画イベントの各リスナーを計時用ラッパーに差し替え（ラッパーを追加してから元を外し、戻すときは元を追加してからラッパーを外す。元のリスナー ID は変わらないので順序も戻る）、Mod 名・イベント・優先度ごとの ms/frame を上位 10 件表示しログにも残す。Strontium 無効化時は元に戻す。テスト 109 件成功、DLL SHA-256 `DECF7592D3384061C0C27AE17E548EDD8C972420EE92057BA4197F857AEBFD30`。2026-12-01 00:44 に配置（SHA-256 一致、差し替え前の 80E0B45C… は `mod-backups\Strontium-20261201-004436`）。
+
+## 2026-12-01 `/stro uiprofile` の結果（DLL DECF7592…、MotionBlur なし）
+
+- UI リスナー合計 8.50 ms/frame（268 フレーム）。SoundRadar（After, Low）7.19 ms、LightweightHud 0.99 ms、HotbarKeyLabels 0.08、RadialCommandMod 0.05、ImmersiveHotbar 0.04、JavaChat 0.03、MercuryUI 0.03、CombatFeed 0.01。各 4 回/フレーム（hud_screen 以外は早期 return）。
+- SoundRadar のコード（`SoundRadar/src/mod/Mod.cpp` の `render`）を確認: マーカーがあると点線リング（`drawBaseRing`、半径に比例して 24〜数百個の `fillRectangle`）、マーカーごとの円盤（`fillDisc` 1 個あたり約 16 本 ×2）、三角（12 本）を毎フレーム個別の `fillRectangle` で描いている。描画コマンド数が多いことが主因とみられる（推定、未計測）。
+- 結論: この環境のフレーム（約 17 ms）の最大要因は SoundRadar の HUD 描画（約 7 ms）と MotionBlur（約 5〜6 ms）。Strontium の対象（ワールド描画 約 3 ms）は小さい。SoundRadar の軽量化は別リポジトリ・別スレッドで扱う。
