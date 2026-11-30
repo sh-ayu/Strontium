@@ -129,7 +129,11 @@ Mod mod;
 
 LL_TYPE_INSTANCE_HOOK(FrameHook, ll::memory::HookPriority::Normal, MinecraftGame, &MinecraftGame::$update, void) {
     InFlight guard;
+    auto const started = std::chrono::steady_clock::now();
     origin();
+    sr::runtime().counters.updateNs.add(static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count()
+    ));
     try {
         mod.afterFrame();
     } catch (std::exception const& error) {
@@ -354,6 +358,10 @@ void Mod::afterFrame() {
         s.actorDrawNs = c.actorDrawNs.take();
         s.actorDrawCount = c.actorDrawCount.take();
         s.checkNs = c.checkNs.take();
+        s.updateNs = c.updateNs.take();
+        s.worldPassNs = c.worldPassNs.take();
+        s.queueBuildNs = c.queueBuildNs.take();
+        s.queueCarried = c.queueCarried.take();
         mStatsWindowStart = now;
         mStatsWindowFrames = 0;
         std::lock_guard lock(mMutex);
@@ -434,7 +442,6 @@ std::vector<std::string> Mod::statsText() {
     if (s.frames == 0) return {"No statistics yet. Try again in a second."};
     double const f = static_cast<double>(s.frames);
     double const avgDrawUs = s.actorDrawCount ? s.actorDrawNs / 1000.0 / static_cast<double>(s.actorDrawCount) : 0;
-    double const culledActors = static_cast<double>(s.actorsDistance + s.actorsOccluded) / f;
     return {
         fmt::format("{:.0f} FPS over the last {:.1f} s{}", f / s.seconds, s.seconds,
                     runtime().bypass.load() ? " (benchmark OFF phase)" : ""),
@@ -445,8 +452,11 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
-        fmt::format("Cost {:.3f} ms/frame ({:.0f} block lookups, budget hit {}x) | entity draw {:.1f} us each, ~{:.2f} ms/frame saved",
-                    s.checkNs / 1e6 / f, s.rayLookups / f, s.budgetExhausted, avgDrawUs, avgDrawUs * culledActors / 1000.0),
+        fmt::format("Cost {:.3f} ms/frame ({:.0f} block lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
+                    s.checkNs / 1e6 / f, s.rayLookups / f, s.budgetExhausted, avgDrawUs),
+        fmt::format("Frame {:.2f} ms = game update {:.2f} ms (world view {:.2f}, entity queue {:.2f}) + {:.2f} ms outside update | queue carried over {:.1f}/frame",
+                    s.seconds * 1000.0 / f, s.updateNs / 1e6 / f, s.worldPassNs / 1e6 / f, s.queueBuildNs / 1e6 / f,
+                    std::max(0.0, s.seconds * 1000.0 / f - s.updateNs / 1e6 / f), s.queueCarried / f),
     };
 }
 

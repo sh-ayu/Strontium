@@ -443,7 +443,11 @@ LL_TYPE_INSTANCE_HOOK(
     LevelRenderPreRenderUpdateParameters const& parameters
 ) {
     InFlight guard;
-    origin(parameters);
+    {
+        auto const started = Clock::now();
+        origin(parameters);
+        runtime().counters.queueBuildNs.add(nanosSince(started));
+    }
     auto const* settings = activeSettings();
     if (!onGameThread()) return;
     auto const eye = settings && settings->config.entityCulling.enabled
@@ -486,6 +490,7 @@ LL_TYPE_INSTANCE_HOOK(
         Actor* target = actor.get();
         if (!target) continue;
         bool const ours = context == ShadowContext::ShadowOnly && switched.contains(target);
+        if (ours) counters.queueCarried.add(); // the queue kept last frame's entry
         if (context != ShadowContext::FullDraw && !ours) continue;
         counters.queueSeen.add();
         ActorDecision decision = ActorDecision::Draw;
@@ -529,7 +534,9 @@ LL_TYPE_INSTANCE_HOOK(
         ~Restore() { tWorldContext = previous; }
     } restore{previous};
     if (auto const eye = cameraOf(context)) gCamera.publish(*eye, runtime().frame.load(std::memory_order_relaxed));
+    auto const started = Clock::now();
     origin(context, renderObj, client);
+    runtime().counters.worldPassNs.add(nanosSince(started));
 }
 
 template <class Hook>

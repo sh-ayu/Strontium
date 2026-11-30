@@ -31,6 +31,7 @@ struct Counters {
     Counter blocksSeen, blocksDistance, blocksOccluded, blocksOtherPass, blocksKeptForMetadata;
     Counter particlesSeen, particlesCulled;
     Counter rayLookups, budgetExhausted;
+    Counter updateNs, worldPassNs, queueBuildNs, queueCarried;
     Counter actorDrawNs, actorDrawCount, checkNs;
 };
 
@@ -42,6 +43,7 @@ struct StatsSnapshot {
     std::uint64_t blocksSeen = 0, blocksDistance = 0, blocksOccluded = 0, blocksOtherPass = 0, blocksKeptForMetadata = 0;
     std::uint64_t particlesSeen = 0, particlesCulled = 0;
     std::uint64_t rayLookups = 0, budgetExhausted = 0;
+    std::uint64_t updateNs = 0, worldPassNs = 0, queueBuildNs = 0, queueCarried = 0;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
 };
 
