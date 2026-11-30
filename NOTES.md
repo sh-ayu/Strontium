@@ -106,3 +106,6 @@
 - UI リスナー合計 8.50 ms/frame（268 フレーム）。SoundRadar（After, Low）7.19 ms、LightweightHud 0.99 ms、HotbarKeyLabels 0.08、RadialCommandMod 0.05、ImmersiveHotbar 0.04、JavaChat 0.03、MercuryUI 0.03、CombatFeed 0.01。各 4 回/フレーム（hud_screen 以外は早期 return）。
 - SoundRadar のコード（`SoundRadar/src/mod/Mod.cpp` の `render`）を確認: マーカーがあると点線リング（`drawBaseRing`、半径に比例して 24〜数百個の `fillRectangle`）、マーカーごとの円盤（`fillDisc` 1 個あたり約 16 本 ×2）、三角（12 本）を毎フレーム個別の `fillRectangle` で描いている。描画コマンド数が多いことが主因とみられる（推定、未計測）。
 - 結論: この環境のフレーム（約 17 ms）の最大要因は SoundRadar の HUD 描画（約 7 ms）と MotionBlur（約 5〜6 ms）。Strontium の対象（ワールド描画 約 3 ms）は小さい。SoundRadar の軽量化は別リポジトリ・別スレッドで扱う。
+- SoundRadar の軽量化はユーザーが別途依頼済み。
+- 表示処理（Present）にフックしている Mod: MotionBlur、ImpactPulse、arke、playback（DLL の文字列で確認）。ImpactPulse は衝撃演出がないときは早期 return し、初回だけ D3D12 を準備する（毎フレームの負担は小さいとみられる）。arke・playback はソースがないため未確認。`endFrame` 約 3 ms の内訳は未確認。
+- 残りの軽量化候補（MotionBlur オフ時の 17.2 ms 基準）: SoundRadar 約 7 ms（依頼済み）、フレーム終了処理 約 3 ms（Present と arke・playback を含む）、LightweightHud 約 1 ms、Strontium 自身の判定 約 0.3 ms。
