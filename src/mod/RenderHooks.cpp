@@ -512,6 +512,28 @@ LL_TYPE_INSTANCE_HOOK(
         }
     }
     switched.swap(next);
+
+    // The queue is rebuilt every frame (measured: nothing is carried over), so culled entries can
+    // also be taken out. Keys and values are parallel vectors and are compacted together.
+    if (settings->config.entityCulling.removeFromQueue && !switched.empty()) {
+        auto& keyVector = const_cast<std::vector<gsl::not_null<Actor*>>&>(queue.keys());
+        auto& valueVector = const_cast<std::vector<ShadowContext>&>(queue.values());
+        std::size_t kept = 0;
+        for (std::size_t i = 0; i < keyVector.size(); ++i) {
+            bool const drop = valueVector[i] == ShadowContext::ShadowOnly && switched.contains(keyVector[i].get());
+            if (drop) continue;
+            if (kept != i) {
+                keyVector[kept] = keyVector[i];
+                valueVector[kept] = valueVector[i];
+            }
+            ++kept;
+        }
+        counters.queueRemoved.add(keyVector.size() - kept);
+        keyVector.erase(keyVector.begin() + static_cast<std::ptrdiff_t>(kept), keyVector.end());
+        valueVector.erase(valueVector.begin() + static_cast<std::ptrdiff_t>(kept), valueVector.end());
+        // Nothing is left to restore for removed entries.
+        switched.clear();
+    }
 }
 
 // ---- World pass scope -------------------------------------------------------------------------

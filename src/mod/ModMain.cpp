@@ -236,6 +236,7 @@ bool Mod::enable() {
         disable();
         return false;
     }
+    installProfileHooks();
     if (!installRenderHooks()) {
         logger().error("Could not install the render hooks. Culling stays off.");
         disable();
@@ -272,7 +273,8 @@ bool Mod::disable() {
         return runtime().inFlight.load(std::memory_order_acquire) == 0;
     };
     drain(500ms);
-    bool const renders = uninstallRenderHooks();
+    bool const profiles = uninstallProfileHooks();
+    bool const renders = uninstallRenderHooks() && profiles;
     bool const commands = CommandHook::unhook();
     bool const frames = FrameHook::unhook();
     bool const drained = drain(500ms);
@@ -363,6 +365,11 @@ void Mod::afterFrame() {
         s.worldPassNs = c.worldPassNs.take();
         s.queueBuildNs = c.queueBuildNs.take();
         s.queueCarried = c.queueCarried.take();
+        s.clientUpdateNs = c.clientUpdateNs.take();
+        s.renderFrameNs = c.renderFrameNs.take();
+        s.uiRenderNs = c.uiRenderNs.take();
+        s.endFrameNs = c.endFrameNs.take();
+        s.queueRemoved = c.queueRemoved.take();
         mStatsWindowStart = now;
         mStatsWindowFrames = 0;
         std::lock_guard lock(mMutex);
@@ -477,8 +484,8 @@ std::vector<std::string> Mod::statsText() {
                     runtime().bypass.load() ? " (benchmark OFF phase)" : ""),
         fmt::format("Entities/frame: {:.1f} drawn-checked, culled {:.1f} by distance + {:.1f} by occlusion, {:.1f} outside the world view",
                     s.actorsSeen / f, s.actorsDistance / f, s.actorsOccluded / f, s.actorsOtherPass / f),
-        fmt::format("Entity render queue/frame: {:.1f} full draws, {:.1f} switched to shadow-only by distance + {:.1f} by occlusion",
-                    s.queueSeen / f, s.queueDistance / f, s.queueOccluded / f),
+        fmt::format("Entity render queue/frame: {:.1f} full draws, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} removed, rest shadow-only)",
+                    s.queueSeen / f, s.queueDistance / f, s.queueOccluded / f, s.queueRemoved / f),
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
@@ -488,6 +495,8 @@ std::vector<std::string> Mod::statsText() {
                     s.seconds * 1000.0 / f, s.updateNs / 1e6 / f, s.worldPassNs / 1e6 / f, s.queueBuildNs / 1e6 / f,
                     std::max(0.0, (s.updateNs - std::min(s.updateNs, s.worldPassNs + s.queueBuildNs)) / 1e6 / f),
                     std::max(0.0, s.seconds * 1000.0 / f - s.updateNs / 1e6 / f), s.queueCarried / f),
+        fmt::format("Inside: client logic {:.2f} ms | render frame {:.2f} ms (UI screens {:.2f}) | end frame {:.2f} ms",
+                    s.clientUpdateNs / 1e6 / f, s.renderFrameNs / 1e6 / f, s.uiRenderNs / 1e6 / f, s.endFrameNs / 1e6 / f),
         actorsLine,
     };
 }

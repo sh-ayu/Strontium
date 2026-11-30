@@ -76,3 +76,10 @@
 - MotionBlur 無効（`/mblur off`、同じ場所。ただし Mob が移動・デスポーンし 34 体）: 103 FPS、9.69 ms = 更新 9.61（ワールド描画 1.43、キュー 0.06、残り 8.12）+ 更新外 0.08。
 - 解釈: 「残り」は Present（GPU 待ちを含む）、UI/HUD、他 Mod の処理。ワールド描画の CPU 時間は 1.4〜2.6 ms しかないので、エンティティを省いて縮められる上限は小さい。チャット入力中は残りが約 3 ms だったので、HUD 表示中だけ動く処理（`hud_screen` のときだけ動く HUD 系 Mod など）がおよそ 5 ms 以上かかっている可能性がある。MotionBlur の Present フックは 3 スロットのリングで、GPU が 3 フレーム遅れたときだけ待つ。同じ場所の比較で、MotionBlur を切ると 1 フレームが 7.0 ms 短くなる（残り −5.75 ms、ワールド描画 −1.2 ms は Mob 数の減少による）。GPU の全画面合成のコストが主因とみられる。
 - 結論: この環境で FPS を決めているのは Strontium の対象（ワールド内のエンティティ描画）ではなく、GPU、Present、他 Mod の HUD 処理。
+
+## 2026-12-01 内訳の細分化と「キューから外す」モード
+
+- MotionBlur の軽量化は別スレッドで進行中（ユーザー作業）。
+- 計測専用フックを追加（`ProfileHooks.cpp`、優先度 Highest、失敗しても無視）: `ClientInstance::$update`（ゲームロジック）、`GameRenderer::renderCurrentFrame`（描画全体）、`ScreenView::render`（UI 画面）、`MinecraftGame::endFrame`。`/stro stats` に「Inside: …」の行を追加。
+- `entityCulling.removeFromQueue`（既定 false）: 省く対象を ShadowOnly にする代わりに、キーと値のベクタを同時に詰めてキューから外す。影も消えるが処理は減る。キューが毎フレーム作り直されること（持ち越し 0）を実機で確認済みなので、外した要素が戻らなくなることはない。ModMenuBE に項目追加。
+- テスト 108 件成功、DLL ビルド成功（警告なし）。SHA-256 `97F303D4DE1F0366EF0A98FEFD00F90AAFD42E1D92185501E3C3D664DDD333BF`。ゲーム起動中のため未配置。

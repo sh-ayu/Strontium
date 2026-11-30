@@ -72,6 +72,17 @@
                 }
               },
               {
+                "key": "entityCulling.removeFromQueue",
+                "label": {
+                  "en_US": "Remove culled entities from the render queue",
+                  "ja_JP": "省いたエンティティを描画キューから外す"
+                },
+                "description": {
+                  "en_US": "Saves more work, but their shadows disappear too",
+                  "ja_JP": "さらに軽くなりますが、影も消えます"
+                }
+              },
+              {
                 "key": "entityCulling.distanceCulling",
                 "label": {
                   "en_US": "Distance limits",

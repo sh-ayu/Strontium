@@ -32,6 +32,7 @@ struct Counters {
     Counter particlesSeen, particlesCulled;
     Counter rayLookups, budgetExhausted;
     Counter updateNs, worldPassNs, queueBuildNs, queueCarried;
+    Counter clientUpdateNs, renderFrameNs, uiRenderNs, endFrameNs, queueRemoved;
     Counter actorDrawNs, actorDrawCount, checkNs;
 };
 
@@ -44,6 +45,7 @@ struct StatsSnapshot {
     std::uint64_t particlesSeen = 0, particlesCulled = 0;
     std::uint64_t rayLookups = 0, budgetExhausted = 0;
     std::uint64_t updateNs = 0, worldPassNs = 0, queueBuildNs = 0, queueCarried = 0;
+    std::uint64_t clientUpdateNs = 0, renderFrameNs = 0, uiRenderNs = 0, endFrameNs = 0, queueRemoved = 0;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
 };
 
@@ -63,6 +65,9 @@ Runtime& runtime();
 // Render hook installation. Returns false (with everything rolled back) if any hook fails.
 bool installRenderHooks();
 bool uninstallRenderHooks();
+// Timing-only hooks for /stro stats; failures are ignored.
+void installProfileHooks();
+bool uninstallProfileHooks();
 // Called on the game thread once per frame, after the frame is done.
 void onFrameEnd(std::uint64_t frame);
 // Drops cached occlusion results (on level change or config reload).
