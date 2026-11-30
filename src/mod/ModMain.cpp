@@ -375,6 +375,10 @@ void Mod::afterFrame() {
         s.renderFrameNs = c.renderFrameNs.take();
         s.uiRenderNs = c.uiRenderNs.take();
         s.endFrameNs = c.endFrameNs.take();
+        s.levelRenderNs = c.levelRenderNs.take();
+        s.preRenderNs = c.preRenderNs.take();
+        s.skyNs = c.skyNs.take();
+        s.updateGraphicsNs = c.updateGraphicsNs.take();
         s.ui = takeUiProbes();
         mStatsWindowStart = now;
         mStatsWindowFrames = 0;
@@ -527,6 +531,9 @@ std::vector<std::string> Mod::statsText() {
                     std::max(0.0, s.seconds * 1000.0 / f - s.updateNs / 1e6 / f), s.queueCarried / f),
         fmt::format("Inside: client logic {:.2f} ms | render frame {:.2f} ms (UI screens {:.2f}) | end frame {:.2f} ms",
                     s.clientUpdateNs / 1e6 / f, s.renderFrameNs / 1e6 / f, s.uiRenderNs / 1e6 / f, s.endFrameNs / 1e6 / f),
+        fmt::format("Game: update graphics {:.2f} ms | level pre-render {:.2f} ms | render level {:.2f} ms (world view {:.2f}, sky {:.2f})",
+                    s.updateGraphicsNs / 1e6 / f, s.preRenderNs / 1e6 / f, s.levelRenderNs / 1e6 / f,
+                    s.worldPassNs / 1e6 / f, s.skyNs / 1e6 / f),
         actorsLine,
     };
     // Per-function UI timing: "all" includes other mods' hooks on that function, "game" is the

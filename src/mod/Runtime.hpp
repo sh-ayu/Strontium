@@ -34,6 +34,7 @@ struct Counters {
     Counter rayLookups, budgetExhausted;
     Counter updateNs, worldPassNs, queueBuildNs, queueCarried;
     Counter clientUpdateNs, renderFrameNs, uiRenderNs, endFrameNs;
+    Counter levelRenderNs, preRenderNs, skyNs, updateGraphicsNs;
     Counter actorDrawNs, actorDrawCount, checkNs;
 };
 
@@ -58,6 +59,7 @@ struct StatsSnapshot {
     std::uint64_t rayLookups = 0, budgetExhausted = 0;
     std::uint64_t updateNs = 0, worldPassNs = 0, queueBuildNs = 0, queueCarried = 0;
     std::uint64_t clientUpdateNs = 0, renderFrameNs = 0, uiRenderNs = 0, endFrameNs = 0;
+    std::uint64_t levelRenderNs = 0, preRenderNs = 0, skyNs = 0, updateGraphicsNs = 0;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
 };
 

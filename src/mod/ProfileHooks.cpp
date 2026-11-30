@@ -14,6 +14,9 @@
 #include <mc/client/gui/screens/ScreenView.h>
 #include <mc/client/renderer/screen/MinecraftUIRenderContext.h>
 #include <mc/client/renderer/game/GameRenderer.h>
+#include <mc/client/renderer/game/LevelRenderPreRenderUpdateParameters.h>
+#include <mc/client/renderer/game/LevelRenderer.h>
+#include <mc/client/renderer/game/LevelRendererCamera.h>
 
 #include <chrono>
 #include <vector>
@@ -57,6 +60,42 @@ LL_TYPE_INSTANCE_HOOK(
     auto const start = Clock::now();
     origin(alpha);
     charge(runtime().counters.renderFrameNs, start);
+}
+
+// Game-side frame sections (timing only).
+LL_TYPE_INSTANCE_HOOK(LevelRenderProfile, ll::memory::HookPriority::Highest, LevelRenderer,
+                      &LevelRenderer::renderLevel, void, ScreenContext& screen, FrameRenderObject const& frame) {
+    InFlight guard;
+    auto const start = Clock::now();
+    origin(screen, frame);
+    charge(runtime().counters.levelRenderNs, start);
+}
+
+LL_TYPE_INSTANCE_HOOK(PreRenderProfile, ll::memory::HookPriority::Highest, LevelRenderer,
+                      &LevelRenderer::preRenderUpdate, void, ScreenContext& screen,
+                      LevelRenderPreRenderUpdateParameters& parameters) {
+    InFlight guard;
+    auto const start = Clock::now();
+    origin(screen, parameters);
+    charge(runtime().counters.preRenderNs, start);
+}
+
+LL_TYPE_INSTANCE_HOOK(SkyProfile, ll::memory::HookPriority::Highest, LevelRendererCamera,
+                      &LevelRendererCamera::renderSky, void, ScreenContext& screen, ViewRenderObject const& view,
+                      BaseSceneDirectionalLightRenderData const& light) {
+    InFlight guard;
+    auto const start = Clock::now();
+    origin(screen, view, light);
+    charge(runtime().counters.skyNs, start);
+}
+
+LL_TYPE_INSTANCE_HOOK(UpdateGraphicsProfile, ll::memory::HookPriority::Highest, MinecraftGame,
+                      &MinecraftGame::updateGraphics, void,
+                      Bedrock::NotNullNonOwnerPtr<IClientInstance> const& client, Timer const& timer) {
+    InFlight guard;
+    auto const start = Clock::now();
+    origin(client, timer);
+    charge(runtime().counters.updateGraphicsNs, start);
 }
 
 struct UiProbe {
@@ -155,6 +194,10 @@ void installProfileHooks() {
     screenRender = ScreenRenderProfile::hook() == 0;
     endFrame = EndFrameProfile::hook() == 0;
     probe<ScreenInnerProfile>();
+    probe<LevelRenderProfile>();
+    probe<PreRenderProfile>();
+    probe<SkyProfile>();
+    probe<UpdateGraphicsProfile>();
     probe<TextProbeOuter>();
     probe<TextProbeInner>();
     probe<SpriteProbeOuter>();

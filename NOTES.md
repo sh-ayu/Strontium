@@ -109,3 +109,8 @@
 - SoundRadar の軽量化はユーザーが別途依頼済み。
 - 表示処理（Present）にフックしている Mod: MotionBlur、ImpactPulse、arke、playback（DLL の文字列で確認）。ImpactPulse は衝撃演出がないときは早期 return し、初回だけ D3D12 を準備する（毎フレームの負担は小さいとみられる）。arke・playback はソースがないため未確認。`endFrame` 約 3 ms の内訳は未確認。
 - 残りの軽量化候補（MotionBlur オフ時の 17.2 ms 基準）: SoundRadar 約 7 ms（依頼済み）、フレーム終了処理 約 3 ms（Present と arke・playback を含む）、LightweightHud 約 1 ms、Strontium 自身の判定 約 0.3 ms。
+
+## 2026-12-01 バニラ計測の準備（一時的にほかの Mod を外す）
+
+- ゲーム本体の内訳を測る計時フックを追加: `MinecraftGame::updateGraphics`、`LevelRenderer::preRenderUpdate`、`LevelRenderer::renderLevel`、`LevelRendererCamera::renderSky`。`/stro stats` に「Game: …」の行。DLL SHA-256 `AF2BFA0CC9A631577FA8A558994E3201A2B35D1EDF365B7123D7F59112D9F085`、配置済み（一致、差し替え前の DECF7592… は `mod-backups\Strontium-20261201-005459`）。
+- ユーザーの了承を得て、インスタンスの LeviLamina と Strontium 以外の 29 個を `mods_disabled` へ一時移動（一覧は `mods_disabled\strontium-test-moved.txt`）。4 GB のインスタンス複製は C ドライブ圧迫と LeviLauncher の認識が不明なため見送り。**計測後に必ず元へ戻す。** なお ModMenuBE はインスタンスに入っていた（mods に存在）。
