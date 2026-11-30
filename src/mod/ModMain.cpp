@@ -15,6 +15,8 @@
 #include <ll/api/service/TargetedBedrock.h>
 #include <mc/client/game/ClientInstance.h>
 #include <mc/client/game/MinecraftGame.h>
+#include <mc/common/Globals.h>
+#include <mc/deps/minecraft_renderer/framebuilder/FrameBuilder.h>
 #include <mc/client/gui/GuiData.h>
 #include <mc/client/player/LocalPlayer.h>
 #include <mc/network/LoopbackPacketSender.h>
@@ -24,6 +26,7 @@
 #include <mc/world/actor/Actor.h>
 #include <mc/world/level/Level.h>
 
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -340,6 +343,17 @@ void Mod::afterFrame() {
     rt.localPlayer.store(local, std::memory_order_relaxed);
     rt.localVehicle.store(vehicle, std::memory_order_relaxed);
     onFrameEnd(frame);
+    // RenderDragon's own timings for the last completed frame (read-only queries).
+    if (auto* builder = renderDragonFrameBuilder()) {
+        auto const timings = builder->getLastFrameTimings();
+        double const renderThread = timings.renderThreadDurationInSeconds;
+        double const wait = timings.waitUntilCompletedDurationInSeconds;
+        if (std::isfinite(renderThread) && std::isfinite(wait) && renderThread >= 0 && wait >= 0 && renderThread < 10 && wait < 10) {
+            rt.counters.rdRenderThreadUs.add(static_cast<std::uint64_t>(renderThread * 1e6));
+            rt.counters.rdWaitUs.add(static_cast<std::uint64_t>(wait * 1e6));
+            rt.counters.rdSamples.add();
+        }
+    }
     if (!mQueueProblemLogged) {
         if (auto const size = renderQueueLayoutProblem()) {
             mQueueProblemLogged = true;
@@ -387,6 +401,13 @@ void Mod::afterFrame() {
         s.skyNs = c.skyNs.take();
         s.updateGraphicsNs = c.updateGraphicsNs.take();
         s.ui = takeUiProbes();
+        s.rdRenderThreadUs = c.rdRenderThreadUs.take();
+        s.rdWaitUs = c.rdWaitUs.take();
+        s.rdSamples = c.rdSamples.take();
+        if (auto* builder = renderDragonFrameBuilder()) {
+            s.rdGpuMs = builder->getAverageGPUTime() * 1000.0;
+            s.rdTargetMs = builder->getTargetFrameTime() * 1000.0;
+        }
         mStatsWindowStart = now;
         mStatsWindowFrames = 0;
         std::lock_guard lock(mMutex);
@@ -541,6 +562,9 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Game: update graphics {:.2f} ms | level pre-render {:.2f} ms | render level {:.2f} ms (world view {:.2f}, sky {:.2f})",
                     s.updateGraphicsNs / 1e6 / f, s.preRenderNs / 1e6 / f, s.levelRenderNs / 1e6 / f,
                     s.worldPassNs / 1e6 / f, s.skyNs / 1e6 / f),
+        fmt::format("RenderDragon: render thread {:.2f} ms, main waits {:.2f} ms for completion, GPU avg {:.2f} ms, target frame {:.2f} ms",
+                    s.rdSamples ? s.rdRenderThreadUs / 1000.0 / s.rdSamples : -1.0,
+                    s.rdSamples ? s.rdWaitUs / 1000.0 / s.rdSamples : -1.0, s.rdGpuMs, s.rdTargetMs),
         actorsLine,
     };
     // Per-function UI timing: "all" includes other mods' hooks on that function, "game" is the
