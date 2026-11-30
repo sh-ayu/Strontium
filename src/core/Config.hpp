@@ -17,9 +17,6 @@ struct EntityCullingConfig {
     int itemDistance = 64;
     int projectileDistance = 64;
     int playerDistance = 0;
-    // false: culled actors keep their shadows (switched to shadow-only in the render queue).
-    // true: they are taken out of the render queue entirely (no shadow, less work).
-    bool removeFromQueue = false;
 };
 
 struct BlockEntityCullingConfig {

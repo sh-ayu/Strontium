@@ -9,7 +9,7 @@ namespace sr {
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(EntityCullingConfig, enabled, occlusion, occludePlayers,
                                                 distanceCulling, mobDistance, itemDistance, projectileDistance,
-                                                playerDistance, removeFromQueue)
+                                                playerDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BlockEntityCullingConfig, enabled, occlusion, distanceCulling,
                                                 maxDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ParticleCullingConfig, enabled, maxDistance)

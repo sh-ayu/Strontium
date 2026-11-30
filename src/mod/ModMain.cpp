@@ -369,7 +369,6 @@ void Mod::afterFrame() {
         s.renderFrameNs = c.renderFrameNs.take();
         s.uiRenderNs = c.uiRenderNs.take();
         s.endFrameNs = c.endFrameNs.take();
-        s.queueRemoved = c.queueRemoved.take();
         s.ui = takeUiProbes();
         mStatsWindowStart = now;
         mStatsWindowFrames = 0;
@@ -485,8 +484,8 @@ std::vector<std::string> Mod::statsText() {
                     runtime().bypass.load() ? " (benchmark OFF phase)" : ""),
         fmt::format("Entities/frame: {:.1f} drawn-checked, culled {:.1f} by distance + {:.1f} by occlusion, {:.1f} outside the world view",
                     s.actorsSeen / f, s.actorsDistance / f, s.actorsOccluded / f, s.actorsOtherPass / f),
-        fmt::format("Entity render queue/frame: {:.1f} full draws, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} removed, rest shadow-only)",
-                    s.queueSeen / f, s.queueDistance / f, s.queueOccluded / f, s.queueRemoved / f),
+        fmt::format("Entity render queue/frame: {:.1f} full draws, switched to shadow-only {:.1f} by distance + {:.1f} by occlusion",
+                    s.queueSeen / f, s.queueDistance / f, s.queueOccluded / f),
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),

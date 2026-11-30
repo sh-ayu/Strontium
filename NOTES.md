@@ -92,3 +92,5 @@
 - 結論: フレームの最大の負担は UI 画面の描画（8.7〜10.2 ms）。ワールド描画は約 3 ms で、エンティティを省いても FPS はほとんど変わらない。
 - ModMenuBE はインスタンスに入っていない。`removeFromQueue` はインスタンスの config.json を直接 true に変更（ホットリロード、ユーザーのベンチ用）。
 - 追加の計測: UI の関数（ScreenView::render、TextComponent::$render、SpriteComponent::render、InventoryItemRenderer::$render、HudCursorRenderer::$render）を最外側（Highest）と最内側（Lowest）の 2 重フックで計測し、他 Mod のフックが上乗せしている時間を出す。DLL SHA-256 `C1A45A83F18314BF5979DFD684E3A281CD3C368ACFFD28E93226D33EFBDECF0B`。ゲーム起動中のため未配置。
+- `removeFromQueue: true` のベンチ（MotionBlur なし）: OFF 48.3 → ON 35.4 FPS（−26.7%）。キューから外すと、ゲーム側が毎フレーム描画データを作り直すとみられ、かえって大幅に遅くなる。機能ごと削除し、インスタンスの設定は false に戻した（残ったキーは無視される）。ShadowOnly 方式のみ残す。
+- 配置: UI 計測入り・removeFromQueue 削除版。テスト 108 件成功、ビルド成功（警告なし）。SHA-256 `80E0B45C67134E71758AF2625CF8CC28DE15467245C132A9AF32476AAAFFCBD1` で一致。差し替え前の 97F303D4… は `mod-backups\Strontium-20261201-003158`。
