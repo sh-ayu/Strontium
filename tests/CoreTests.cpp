@@ -156,6 +156,38 @@ void testBoxes() {
     CHECK(distanceSq({3.5, 0.5, 0.5}, Box{{3, 0, 0}, {4, 1, 1}}) == 0.0);
 }
 
+void testCellCache() {
+    static CellCache cache; // large table; keep it off the stack
+    cache.reset();
+    World wall;
+    for (int y = -10; y <= 10; ++y)
+        for (int z = -10; z <= 10; ++z) wall.solid.insert({5, y, z});
+    auto cached = [&](int x, int y, int z) {
+        bool miss = false;
+        return cache.get(x, y, z, wall, miss);
+    };
+    // Same answers as the direct lookup, with far fewer world lookups on repeated rays.
+    Box const target{{8, 0, 0}, {9, 2, 1}};
+    int budget = 100000;
+    CHECK(testBox({0.5, 1.5, 0.5}, target, cached, budget) == Visibility::Hidden);
+    int const first = wall.lookups;
+    budget = 100000;
+    CHECK(testBox({0.5, 1.5, 0.5}, target, cached, budget) == Visibility::Hidden);
+    CHECK(wall.lookups == first); // second pass fully served from the cache
+    cache.reset();
+    budget = 100000;
+    CHECK(testBox({0.5, 1.5, 0.5}, target, cached, budget) == Visibility::Hidden);
+    CHECK(wall.lookups > first); // a new frame looks the world up again
+    // Colliding keys never return the other cell's value.
+    bool miss = false;
+    auto truthy = [](int, int, int) { return true; };
+    auto falsy = [](int, int, int) { return false; };
+    cache.reset();
+    CHECK(cache.get(1, 2, 3, truthy, miss) && miss);
+    CHECK(cache.get(1, 2, 3, falsy, miss) && !miss);
+    CHECK(!cache.get(100000, -7, 42, falsy, miss) && miss);
+}
+
 void testCache() {
     OcclusionCache<int> cache;
     int calls = 0;
@@ -312,6 +344,7 @@ void testBench() {
 int main() {
     testRays();
     testBoxes();
+    testCellCache();
     testCache();
     testCategories();
     testConfig();

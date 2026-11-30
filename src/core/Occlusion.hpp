@@ -28,6 +28,46 @@ inline Cell cellOf(Vec3d const& p) {
 
 enum class RayResult { Clear, Blocked, OutOfBudget };
 
+// Per-frame memo of "is this cell an occluder". Rays from one eye to nearby targets cross the
+// same cells many times; a direct-mapped table avoids repeating the world lookup for them.
+// Collisions simply overwrite (the value is looked up again), so results never change.
+class CellCache {
+public:
+    static constexpr std::size_t kSize = std::size_t{1} << 15;
+
+    // Starts a new frame: every slot becomes stale without touching the table.
+    void reset() {
+        if (++mStamp == 0) {
+            for (auto& slot : mSlots) slot.stamp = 0;
+            mStamp = 1;
+        }
+    }
+
+    template <class Lookup>
+    bool get(int x, int y, int z, Lookup&& lookup, bool& miss) {
+        auto const h = (static_cast<std::uint32_t>(x) * 73856093u) ^ (static_cast<std::uint32_t>(y) * 19349663u) ^
+                       (static_cast<std::uint32_t>(z) * 83492791u);
+        auto& slot = mSlots[h & (kSize - 1)];
+        if (slot.stamp == mStamp && slot.x == x && slot.y == y && slot.z == z) {
+            miss = false;
+            return slot.value;
+        }
+        miss = true;
+        bool const value = lookup(x, y, z);
+        slot = {x, y, z, mStamp, value};
+        return value;
+    }
+
+private:
+    struct Slot {
+        int x = 0, y = 0, z = 0;
+        std::uint32_t stamp = 0;
+        bool value = false;
+    };
+    std::array<Slot, kSize> mSlots{};
+    std::uint32_t mStamp = 1;
+};
+
 // Walks the grid cells between `from` and `to` (Amanatides & Woo). The cells holding the two end
 // points are not tested: the camera may sit inside a block in third person, and the target's own
 // cell is the thing we are looking at. `budget` is decremented once per tested cell.

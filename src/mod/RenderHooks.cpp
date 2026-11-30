@@ -99,8 +99,24 @@ std::optional<Vec3d> cameraOf(BaseActorRenderContext const& context) {
     return Vec3d{camera.x, camera.y, camera.z};
 }
 
-bool isOccluder(BlockSource const& region, int x, int y, int z) {
+bool lookupOccluder(BlockSource const& region, int x, int y, int z) {
     return region.getBlock(BlockPos{x, y, z}).getBlockType().mIsOpaqueFullBlock;
+}
+
+// Game thread only. Reset every frame and whenever the queried region changes.
+CellCache gCellCache;
+BlockSource const* gCellCacheRegion = nullptr;
+
+bool isOccluder(BlockSource const& region, int x, int y, int z) {
+    if (gCellCacheRegion != &region) {
+        gCellCache.reset();
+        gCellCacheRegion = &region;
+    }
+    bool miss = false;
+    bool const value =
+        gCellCache.get(x, y, z, [&](int cx, int cy, int cz) { return lookupOccluder(region, cx, cy, cz); }, miss);
+    if (miss) runtime().counters.worldLookups.add();
+    return value;
 }
 
 // Shared per-frame checks for occlusion: budget and "is the camera itself inside a block".
@@ -585,6 +601,8 @@ std::optional<std::size_t> renderQueueLayoutProblem() {
 void requestCacheReset() { gOcclusion.resetRequested.store(true, std::memory_order_relaxed); }
 
 void onFrameEnd(std::uint64_t frame) {
+    gCellCache.reset(); // blocks may change between frames
+    gCellCacheRegion = nullptr;
     gOcclusion.budget = 30000;
     if (auto const* settings = runtime().settings.load(std::memory_order_acquire)) {
         gOcclusion.budget = settings->config.occlusion.blockLookupBudget;

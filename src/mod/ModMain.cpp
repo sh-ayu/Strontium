@@ -364,6 +364,7 @@ void Mod::afterFrame() {
         s.particlesCulled = c.particlesCulled.take();
         s.rayLookups = c.rayLookups.take();
         s.budgetExhausted = c.budgetExhausted.take();
+        s.worldLookups = c.worldLookups.take();
         s.actorDrawNs = c.actorDrawNs.take();
         s.actorDrawCount = c.actorDrawCount.take();
         s.checkNs = c.checkNs.take();
@@ -523,8 +524,8 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
-        fmt::format("Cost {:.3f} ms/frame ({:.0f} block lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
-                    s.checkNs / 1e6 / f, s.rayLookups / f, s.budgetExhausted, avgDrawUs),
+        fmt::format("Cost {:.3f} ms/frame ({:.0f} cell tests, {:.0f} world lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
+                    s.checkNs / 1e6 / f, s.rayLookups / f, s.worldLookups / f, s.budgetExhausted, avgDrawUs),
         fmt::format("Frame {:.2f} ms = game update {:.2f} ms (world view {:.2f}, entity queue {:.2f}, rest {:.2f}) + {:.2f} ms outside update | queue carried over {:.1f}/frame",
                     s.seconds * 1000.0 / f, s.updateNs / 1e6 / f, s.worldPassNs / 1e6 / f, s.queueBuildNs / 1e6 / f,
                     std::max(0.0, (s.updateNs - std::min(s.updateNs, s.worldPassNs + s.queueBuildNs)) / 1e6 / f),

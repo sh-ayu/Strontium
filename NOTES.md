@@ -114,3 +114,11 @@
 
 - ゲーム本体の内訳を測る計時フックを追加: `MinecraftGame::updateGraphics`、`LevelRenderer::preRenderUpdate`、`LevelRenderer::renderLevel`、`LevelRendererCamera::renderSky`。`/stro stats` に「Game: …」の行。DLL SHA-256 `AF2BFA0CC9A631577FA8A558994E3201A2B35D1EDF365B7123D7F59112D9F085`、配置済み（一致、差し替え前の DECF7592… は `mod-backups\Strontium-20261201-005459`）。
 - ユーザーの了承を得て、インスタンスの LeviLamina と Strontium 以外の 29 個を `mods_disabled` へ一時移動（一覧は `mods_disabled\strontium-test-moved.txt`）。4 GB のインスタンス複製は C ドライブ圧迫と LeviLauncher の認識が不明なため見送り。**計測後に必ず元へ戻す。** なお ModMenuBE はインスタンスに入っていた（mods に存在）。
+
+## 2026-12-01 Mod なし（LeviLamina・LightweightHud・Strontium のみ）の計測
+
+- 107 FPS、9.39 ms。ゲームロジック 0.60、グラフィック更新 6.86（描画全体 6.85 = UI 1.80〈本体 0.70、LightweightHud 1.10〉、レベル描画準備 1.49〈キュー作成 0.12〉、レベル描画 3.01〈ワールド描画 3.00、空 0.02〉、残り 約 0.55）、フレーム終了処理 1.09。
+- Mod ありのフレーム終了処理は約 3 ms だったので、Present フック系 Mod（MotionBlur、ImpactPulse、arke、playback）で約 2 ms 増えている。
+- 本体は約 7.8 ms（上限 約 128 FPS）。地形描画とチャンクの可視判定は RenderDragon の非公開処理で、安全に触れられる余地はほぼない。
+- Strontium 自身の判定が 0.46 ms（24,181 回のブロック参照）で、全体の約 5%。これまでのベンチで差が出なかったのは、省いた分と判定コストが相殺していたためとみられる。
+- 対応: フレーム内のセル判定をメモする直接マップ表（`CellCache`、32768 枠、フレームごと・リージョンが変わるごとにリセット）を追加。判定結果は変わらない（テスト 117 件成功）。`/stro stats` に実際のワールド参照回数を表示。DLL SHA-256 `04AFEC84E5828FB75111D55A7EC4FDAAEB0A45D56D5C56132E053E5BD24A4EA4`。ゲーム起動中のため未配置。
