@@ -12,7 +12,9 @@
 #include <mc/client/renderer/BaseActorRenderContext.h>
 #include <mc/client/renderer/actor/ActorRenderDispatcher.h>
 #include <mc/client/renderer/blockactor/BlockActorRenderDispatcher.h>
+#include <mc/client/renderer/game/LevelRenderPreRenderUpdateParameters.h>
 #include <mc/client/renderer/game/LevelRendererCamera.h>
+#include <mc/deps/minecraft_renderer/game/ShadowContext.h>
 #include <mc/deps/core/math/Vec2.h>
 #include <mc/deps/minecraft_renderer/framebuilder/dragon/RenderMetadata.h>
 #include <mc/deps/core/math/Vec3.h>
@@ -29,6 +31,7 @@
 #include <cmath>
 #include <mutex>
 #include <optional>
+#include <unordered_set>
 
 
 namespace sr {
@@ -138,29 +141,14 @@ bool isLocalOrMounted(Actor const& actor) {
     return actor.getVehicle() == local;
 }
 
-bool shouldSkipActor(BaseActorRenderContext const& context, Actor& actor) {
-    auto const* settings = activeSettings();
-    if (!settings || !settings->config.entityCulling.enabled) return false;
-    auto& counters = runtime().counters;
-    if (tWorldContext != &context || !onGameThread()) {
-        counters.actorsOtherPass.add();
-        return false;
-    }
-    counters.actorsSeen.add();
-    auto const started = Clock::now();
-    struct Charge {
-        Clock::time_point start;
-        ~Charge() { runtime().counters.checkNs.add(nanosSince(start)); }
-    } charge{started};
+enum class ActorDecision { Draw, Distance, Occluded };
 
-    if (isLocalOrMounted(actor)) return false;
-    auto const eye = cameraOf(context);
-    if (!eye) return false;
-
-    auto const& config = settings->config.entityCulling;
-    auto const category =
-        categorize(static_cast<std::uint32_t>(actor.getEntityTypeId()), actor.isPlayer());
-    if (category == ActorCategory::Never) return false;
+// Game thread only. Shared by the render queue filter and the per-draw hook.
+ActorDecision decideActor(Vec3d const& eye, Actor& actor, Settings const& settings) {
+    if (isLocalOrMounted(actor)) return ActorDecision::Draw;
+    auto const& config = settings.config.entityCulling;
+    auto const category = categorize(static_cast<std::uint32_t>(actor.getEntityTypeId()), actor.isPlayer());
+    if (category == ActorCategory::Never) return ActorDecision::Draw;
 
     auto const& aabb = actor.getAABB();
     auto const& pos = actor.getPosition();
@@ -170,31 +158,50 @@ bool shouldSkipActor(BaseActorRenderContext const& context, Actor& actor) {
     double const volume = finiteBox ? (box.max.x - box.min.x) * (box.max.y - box.min.y) * (box.max.z - box.min.z) : 0;
     bool const usableBox = finiteBox && volume > 1e-4;
     if (!usableBox) {
-        if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) return false;
+        if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) return ActorDecision::Draw;
         box = {{pos.x - 0.5, pos.y, pos.z - 0.5}, {pos.x + 0.5, pos.y + 1.0, pos.z + 0.5}};
     }
-    double const distSq = distanceSq(*eye, box);
-    if (beyond(distSq, distanceLimit(config, category))) {
-        counters.actorsDistance.add();
-        return true;
-    }
+    double const distSq = distanceSq(eye, box);
+    if (beyond(distSq, distanceLimit(config, category))) return ActorDecision::Distance;
 
     // Actors with no hitbox are usually server-side displays whose model is unrelated to their
     // position box, so they are never occlusion culled.
     if (!config.occlusion || !usableBox || (category == ActorCategory::Player && !config.occludePlayers)) {
-        return false;
+        return ActorDecision::Draw;
     }
-    auto const& occlusion = settings->config.occlusion;
-    if (distSq > static_cast<double>(occlusion.maxDistance) * occlusion.maxDistance) return false;
+    auto const& occlusion = settings.config.occlusion;
+    if (distSq > static_cast<double>(occlusion.maxDistance) * occlusion.maxDistance) return ActorDecision::Draw;
 
     auto const& region = actor.getDimensionBlockSourceConst();
     auto const frame = runtime().frame.load(std::memory_order_relaxed);
-    if (!occlusionUsable(region, *eye, frame)) return false;
+    if (!occlusionUsable(region, eye, frame)) return ActorDecision::Draw;
     double const m = occlusion.actorMargin;
     Box const expanded{{box.min.x - m, box.min.y - m, box.min.z - m}, {box.max.x + m, box.max.y + m, box.max.z + m}};
-    if (!occlusionVisible(gOcclusion.actors, static_cast<Actor const*>(&actor), region, *eye, expanded, *settings, frame)) {
-        counters.actorsOccluded.add();
-        return true;
+    if (!occlusionVisible(gOcclusion.actors, static_cast<Actor const*>(&actor), region, eye, expanded, settings, frame)) {
+        return ActorDecision::Occluded;
+    }
+    return ActorDecision::Draw;
+}
+
+bool shouldSkipActor(BaseActorRenderContext const& context, Actor& actor) {
+    auto const* settings = activeSettings();
+    if (!settings || !settings->config.entityCulling.enabled) return false;
+    auto& counters = runtime().counters;
+    if (tWorldContext != &context || !onGameThread()) {
+        counters.actorsOtherPass.add();
+        return false;
+    }
+    counters.actorsSeen.add();
+    struct Charge {
+        Clock::time_point start = Clock::now();
+        ~Charge() { runtime().counters.checkNs.add(nanosSince(start)); }
+    } charge;
+    auto const eye = cameraOf(context);
+    if (!eye) return false;
+    switch (decideActor(*eye, actor, *settings)) {
+    case ActorDecision::Distance: counters.actorsDistance.add(); return true;
+    case ActorDecision::Occluded: counters.actorsOccluded.add(); return true;
+    case ActorDecision::Draw: return false;
     }
     return false;
 }
@@ -416,6 +423,92 @@ LL_TYPE_INSTANCE_HOOK(
     origin(renderData, alpha);
 }
 
+// ---- Entity render queue ----------------------------------------------------------------------
+//
+// Most mobs are drawn by the data-driven renderer, which reads LevelRendererCamera's queue of
+// actors instead of going through ActorRenderDispatcher::render. Each entry says what to draw for
+// the actor; culled actors are switched from FullDraw to ShadowOnly, so nothing is added to or
+// removed from the queue and their shadows are kept.
+
+std::unordered_set<Actor const*> gQueueSwitched; // game thread only
+std::atomic<bool> gQueueLayoutBad{false};
+std::atomic<std::size_t> gQueueLayoutBadSize{0};
+
+LL_TYPE_INSTANCE_HOOK(
+    RenderQueueHook,
+    ll::memory::HookPriority::Normal,
+    LevelRendererCamera,
+    &LevelRendererCamera::$queueRenderEntities,
+    void,
+    LevelRenderPreRenderUpdateParameters const& parameters
+) {
+    InFlight guard;
+    origin(parameters);
+    auto const* settings = activeSettings();
+    if (!onGameThread()) return;
+    auto const eye = settings && settings->config.entityCulling.enabled
+                         ? gCamera.current(runtime().frame.load(std::memory_order_relaxed))
+                         : std::nullopt;
+    if (!eye) {
+        // Off (or no camera yet): put back anything this hook switched, in case the queue is
+        // carried over between frames.
+        if (!gQueueSwitched.empty() && !gQueueLayoutBad.load(std::memory_order_relaxed)) {
+            auto& pending = mActorRenderQueue.get();
+            if (pending.keys().size() == pending.values().size()) {
+                for (auto&& [actor, context] : pending)
+                    if (context == ShadowContext::ShadowOnly && gQueueSwitched.contains(actor.get()))
+                        context = ShadowContext::FullDraw;
+            }
+            gQueueSwitched.clear();
+        }
+        return;
+    }
+    auto& counters = runtime().counters;
+    struct Charge {
+        Clock::time_point start = Clock::now();
+        ~Charge() { runtime().counters.checkNs.add(nanosSince(start)); }
+    } charge;
+    auto& queue = mActorRenderQueue.get();
+    // Layout check: keys and values are parallel vectors. If they ever disagree, the SDK layout
+    // does not match this game build, so queue filtering stops for the rest of the session.
+    auto const& keys = queue.keys();
+    auto const& values = queue.values();
+    if (keys.size() != values.size() || keys.size() > 100000) {
+        if (!gQueueLayoutBad.exchange(true)) gQueueLayoutBadSize.store(keys.size());
+        return;
+    }
+    if (gQueueLayoutBad.load(std::memory_order_relaxed)) return;
+    // Entries this hook switched last frame are re-evaluated (and restored when visible) in case
+    // the queue is carried over between frames instead of rebuilt.
+    auto& switched = gQueueSwitched;
+    std::unordered_set<Actor const*> next;
+    for (auto&& [actor, context] : queue) {
+        Actor* target = actor.get();
+        if (!target) continue;
+        bool const ours = context == ShadowContext::ShadowOnly && switched.contains(target);
+        if (context != ShadowContext::FullDraw && !ours) continue;
+        counters.queueSeen.add();
+        ActorDecision decision = ActorDecision::Draw;
+        try {
+            decision = decideActor(*eye, *target, *settings);
+        } catch (...) {
+            decision = ActorDecision::Draw;
+        }
+        switch (decision) {
+        case ActorDecision::Distance: counters.queueDistance.add(); break;
+        case ActorDecision::Occluded: counters.queueOccluded.add(); break;
+        case ActorDecision::Draw: break;
+        }
+        if (decision == ActorDecision::Draw) {
+            context = ShadowContext::FullDraw;
+        } else {
+            context = ShadowContext::ShadowOnly;
+            next.insert(target);
+        }
+    }
+    switched.swap(next);
+}
+
 // ---- World pass scope -------------------------------------------------------------------------
 
 LL_TYPE_INSTANCE_HOOK(
@@ -451,6 +544,7 @@ bool install(bool& ok) {
 bool installRenderHooks() {
     bool ok = true;
     bool const world = install<WorldPassHook>(ok);
+    bool const queue = install<RenderQueueHook>(ok);
     bool const actor = install<ActorDrawHook>(ok);
     bool const actorShort = install<ActorDrawShortHook>(ok);
     bool const blocks = install<BlockActorDrawHook>(ok);
@@ -460,6 +554,7 @@ bool installRenderHooks() {
     if (blocks) BlockActorDrawHook::unhook();
     if (actorShort) ActorDrawShortHook::unhook();
     if (actor) ActorDrawHook::unhook();
+    if (queue) RenderQueueHook::unhook();
     if (world) WorldPassHook::unhook();
     return false;
 }
@@ -469,9 +564,15 @@ bool uninstallRenderHooks() {
     ok = BlockActorDrawHook::unhook() && ok;
     ok = ActorDrawShortHook::unhook() && ok;
     ok = ActorDrawHook::unhook() && ok;
+    ok = RenderQueueHook::unhook() && ok;
     ok = WorldPassHook::unhook() && ok;
     gCamera.invalidate();
     return ok;
+}
+
+std::optional<std::size_t> renderQueueLayoutProblem() {
+    if (!gQueueLayoutBad.load()) return std::nullopt;
+    return gQueueLayoutBadSize.load();
 }
 
 void requestCacheReset() { gOcclusion.resetRequested.store(true, std::memory_order_relaxed); }

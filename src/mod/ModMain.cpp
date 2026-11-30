@@ -19,6 +19,7 @@
 #include <mc/network/packet/CommandRequestPacket.h>
 #include <mc/network/packet/TextPacket.h>
 #include <mc/world/actor/Actor.h>
+#include <mc/world/level/Level.h>
 
 #include <condition_variable>
 #include <deque>
@@ -119,6 +120,7 @@ private:
     std::uint64_t mStatsWindowFrames = 0;
     StatsSnapshot mLastStats; // guarded by mMutex
     Actor const* mLastLocalPlayer = nullptr;
+    bool mQueueProblemLogged = false;
 };
 
 Mod mod;
@@ -312,6 +314,12 @@ void Mod::afterFrame() {
     rt.localPlayer.store(local, std::memory_order_relaxed);
     rt.localVehicle.store(vehicle, std::memory_order_relaxed);
     onFrameEnd(frame);
+    if (!mQueueProblemLogged) {
+        if (auto const size = renderQueueLayoutProblem()) {
+            mQueueProblemLogged = true;
+            logger().warn("Entity render queue layout check failed (size {}). Queue culling is off for this session.", *size);
+        }
+    }
 
     auto const now = Clock::now();
     ++mStatsWindowFrames;
@@ -324,6 +332,9 @@ void Mod::afterFrame() {
         s.actorsDistance = c.actorsDistance.take();
         s.actorsOccluded = c.actorsOccluded.take();
         s.actorsOtherPass = c.actorsOtherPass.take();
+        s.queueSeen = c.queueSeen.take();
+        s.queueDistance = c.queueDistance.take();
+        s.queueOccluded = c.queueOccluded.take();
         s.blocksSeen = c.blocksSeen.take();
         s.blocksDistance = c.blocksDistance.take();
         s.blocksOccluded = c.blocksOccluded.take();
@@ -399,6 +410,8 @@ std::vector<std::string> Mod::statsText() {
                     runtime().bypass.load() ? " (benchmark OFF phase)" : ""),
         fmt::format("Entities/frame: {:.1f} drawn-checked, culled {:.1f} by distance + {:.1f} by occlusion, {:.1f} outside the world view",
                     s.actorsSeen / f, s.actorsDistance / f, s.actorsOccluded / f, s.actorsOtherPass / f),
+        fmt::format("Entity render queue/frame: {:.1f} full draws, {:.1f} switched to shadow-only by distance + {:.1f} by occlusion",
+                    s.queueSeen / f, s.queueDistance / f, s.queueOccluded / f),
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
@@ -442,7 +455,26 @@ bool Mod::handlePacket(Packet const& packet) {
         mWorkerWake.notify_all();
         break;
     }
-    case CommandKind::Stats: lines = statsText(); break;
+    case CommandKind::Stats: {
+        lines = statsText();
+        // Diagnostic: how many actors are loaded near the player, to compare with the number the
+        // render hook sees per frame. A large gap means entities are drawn through another path.
+        if (auto client = ll::service::getClientInstance()) {
+            if (auto* player = client->getLocalPlayer()) {
+                auto const& origin = player->getPosition();
+                std::size_t near = 0, total = 0;
+                for (Actor* actor : player->getLevel().getRuntimeActorList()) {
+                    if (!actor || actor == player) continue;
+                    ++total;
+                    auto const& p = actor->getPosition();
+                    double const dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
+                    if (dx * dx + dy * dy + dz * dz <= 64.0 * 64.0) ++near;
+                }
+                lines.push_back(fmt::format("Loaded actors: {} within 64 blocks, {} in total", near, total));
+            }
+        }
+        break;
+    }
     case CommandKind::Bench: {
         auto const* settings = runtime().settings.load(std::memory_order_acquire);
         if (!settings || !settings->active) {

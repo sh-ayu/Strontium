@@ -5,6 +5,7 @@
 #include "core/Config.hpp"
 
 #include <atomic>
+#include <optional>
 #include <cstdint>
 #include <thread>
 
@@ -26,6 +27,7 @@ struct Counter {
 
 struct Counters {
     Counter actorsSeen, actorsDistance, actorsOccluded, actorsOtherPass;
+    Counter queueSeen, queueDistance, queueOccluded;
     Counter blocksSeen, blocksDistance, blocksOccluded, blocksOtherPass, blocksKeptForMetadata;
     Counter particlesSeen, particlesCulled;
     Counter rayLookups, budgetExhausted;
@@ -36,6 +38,7 @@ struct StatsSnapshot {
     std::uint64_t frames = 0;
     double seconds = 0;
     std::uint64_t actorsSeen = 0, actorsDistance = 0, actorsOccluded = 0, actorsOtherPass = 0;
+    std::uint64_t queueSeen = 0, queueDistance = 0, queueOccluded = 0;
     std::uint64_t blocksSeen = 0, blocksDistance = 0, blocksOccluded = 0, blocksOtherPass = 0, blocksKeptForMetadata = 0;
     std::uint64_t particlesSeen = 0, particlesCulled = 0;
     std::uint64_t rayLookups = 0, budgetExhausted = 0;
@@ -62,6 +65,8 @@ bool uninstallRenderHooks();
 void onFrameEnd(std::uint64_t frame);
 // Drops cached occlusion results (on level change or config reload).
 void requestCacheReset();
+// Set when the entity render queue did not look like the SDK layout (queue filtering is off).
+std::optional<std::size_t> renderQueueLayoutProblem();
 
 struct InFlight {
     InFlight() { runtime().inFlight.fetch_add(1, std::memory_order_acq_rel); }
