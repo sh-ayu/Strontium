@@ -145,3 +145,11 @@
 - `/stro symbols` 2 回目: 0 件。内訳は 57,126 件が未知の名前、8,370 件が exe 外（例: `0x277544A5860` の `?$OnBindingsReleased@View@OreUI@@QEAAXXZ`）。中継コードの可能性があるためジャンプ先をたどる処理と、先頭 16 バイトのログを追加した。
 - 本体だけのプロファイル（02:17、Mod は LightweightHud と Strontium のみ）: メインスレッドの CPU 100%、GPU 13%。ホットパスはメインループ 96% → `MinecraftGame::updateGraphics` 71% → `GameRenderer::renderCurrentFrame` 71% → `LevelRenderer::renderLevel` 31% → `LevelRendererCamera::$render` 31% → 0x53e0df0 29% → 0x6eba910 28% → 0x1e874f0 14% → 0x6194b40 → 0x6179500 13% → 0x617xxxx 群 → 0x3f649f0 9%。UI 描画（0x4ccf520）18%、0x53f2c80 16%、`MinecraftGame::endFrame` 14%。Strontium のフック関数は Strontium.pdb（llvm-symbolizer）で特定した。
 - RenderDragon の計測値を `/stro stats` に追加: `renderDragonFrameBuilder()`（MCAPI）から仮想関数で `getLastFrameTimings`（描画スレッド時間・完了待ち）、`getAverageGPUTime`、`getTargetFrameTime` を読む（FPSUnlocker が同じ vtable の後ろの関数を呼んで動いているので、並び順は信頼できると判断）。DLL SHA-256 `9AEBDD12D59AD1DABDC106DFDC0A890D5F3A6D1748CC147BE14EF4C339EF1B9F`、配置済み（差し替え前は `mod-backups\Strontium-20261201-022121`）。外している 28 個はまだ戻していない。
+
+## 2026-12-01 本体のボトルネック特定（記号付き）
+
+- `/stro symbols` 3 回目: 65,496 件中 7,999 件を解決（中継コードの追跡が効いた）。`scripts/annotate_profile.py` で本体プロファイルの 284 関数中 60 件に名前を付けた。`scripts/callees.py` で名前のない関数の呼び出し先を列挙。
+- RenderDragon の計測値（Mod なし、131 FPS、7.61 ms）: 描画スレッド 2.22 ms（メインスレッドと並行）、メインスレッドが描画の完了を待つ時間 0.00 ms、目標フレーム時間 0（上限なし）、GPU 平均は 384（単位の取り違えとみられ、PDH の GPU 使用率 13% と合わせて GPU には余裕あり）。FPS はメインスレッドの CPU 処理だけで決まっていて、待ちや GPU・描画スレッドの詰まりはない。
+- メインスレッドの内訳（%はメインスレッド時間に対する割合）: `GameRenderer::renderCurrentFrame` 71% のうち、`LevelRendererCamera::$render` 31%（ここで 0x53e0df0 = エンティティ描画ループ 29%、0x6eba910 = エンティティ 1 体の描画準備 28%。65 KB の内部関数で、`RenderParams::init`、Molang 変数、`getInterpolatedPosition`、`DataDrivenModel::setupAttachableNoChecks`/`renderAttachableNoChecks` を呼ぶ。その奥の 0x6179500 9.5 KB はアニメーション・Molang 評価とみられる）、UI 描画（`UIScene::$render`）18%、`RenderGraph::preRenderUpdate` 16%、`MinecraftGame::endFrame` 14%。
+- 解釈: 地形描画は描画スレッド（2.2 ms）と GPU 側にあり、FPS を決めていない。チャンクのメッシュ生成は Streaming Pool で並列に処理され、FPS を決めていない。メインスレッドで最大の単独項目はエンティティ 1 体ごとの描画準備（約 20 µs/体）。ShadowOnly にしてもこの準備は走るため、これまでのカリングでは FPS が伸びなかったとみられる。
+- 次の候補: 内部関数 0x6eba910（または呼び出し元 0x53e0df0 内の呼び出し）を、遮蔽中かつ影なしの対象だけ飛ばす。シグネチャスキャン＋版ガード＋起動時検証が必要。効果は Mob が多い場面で最大 1 ms 前後（約 15%）、Mob が少ない場面ではほぼゼロ。
