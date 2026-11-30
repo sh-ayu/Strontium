@@ -87,6 +87,18 @@ void testRays() {
     budget = 1000;
     CHECK(castRay({-0.5, 0.5, 0.5}, {-10.5, 0.5, 0.5}, negWall, budget) == RayResult::Blocked);
 
+    // Review case: the ray crosses an X and a Y boundary at the same point; the cell it only
+    // touches at a corner must not block it.
+    World corner;
+    corner.solid.insert({0, 1, 0});
+    corner.solid.insert({1, 0, 0});
+    budget = 1000;
+    CHECK(castRay({0.5, 0.5, 0.5}, {2.5, 2.5, 0.5}, corner, budget) == RayResult::Clear);
+    World diagonalWall;
+    diagonalWall.solid.insert({1, 1, 0});
+    budget = 1000;
+    CHECK(castRay({0.5, 0.5, 0.5}, {2.5, 2.5, 0.5}, diagonalWall, budget) == RayResult::Blocked);
+
     // Budget.
     budget = 3;
     World far;
@@ -123,6 +135,22 @@ void testBoxes() {
     // Budget exhaustion never hides.
     budget = 2;
     CHECK(testBox({0.5, 1.5, 0.5}, target, wall, budget) == Visibility::Unknown);
+
+    // Review case: a wall with one hole; part of a large box is visible through it even though
+    // the rays to its centre and corners are all blocked.
+    World holeOnly;
+    for (int y = -10; y <= 20; ++y)
+        for (int z = -10; z <= 20; ++z)
+            if (!(y == 1 && z == 1)) holeOnly.solid.insert({5, y, z});
+    budget = 100000;
+    CHECK(testBox({0.5, 0.5, 0.5}, Box{{10, 0, 0}, {11, 8, 8}}, holeOnly, budget) == Visibility::Visible);
+    // ...and it is hidden when the hole is closed.
+    holeOnly.solid.insert({5, 1, 1});
+    budget = 100000;
+    CHECK(testBox({0.5, 0.5, 0.5}, Box{{10, 0, 0}, {11, 8, 8}}, holeOnly, budget) == Visibility::Hidden);
+    // Boxes too big to sample are drawn.
+    budget = 100000;
+    CHECK(testBox({0.5, 0.5, 0.5}, Box{{10, 0, 0}, {11, 30, 30}}, holeOnly, budget) == Visibility::Visible);
 
     CHECK(distanceSq({0, 0, 0}, Box{{3, 0, 0}, {4, 1, 1}}) == 9.0);
     CHECK(distanceSq({3.5, 0.5, 0.5}, Box{{3, 0, 0}, {4, 1, 1}}) == 0.0);
@@ -246,6 +274,20 @@ void testBench() {
         CHECK(report->find("OFF 50.0 FPS") != std::string::npos);
         CHECK(report->find("ON 100.0 FPS") != std::string::npos);
         CHECK(report->find("+100.0%") != std::string::npos);
+    }
+
+    // Every frame interval of a measured phase is counted: 5 s at exactly 20 ms = 250 frames.
+    {
+        Bench exact;
+        auto t2 = Bench::Clock::time_point{} + seconds(10);
+        exact.start(t2, 5, 1);
+        std::optional<std::string> r;
+        for (int i = 0; i < 2000 && !r; ++i) {
+            t2 += milliseconds(20);
+            r = exact.frame(t2);
+        }
+        CHECK(r.has_value());
+        if (r) CHECK(r->find("OFF 50.0 FPS") != std::string::npos);
     }
 
     auto summary = summarize({10, 10, 10, 10, 10, 10, 10, 10, 10, 100});

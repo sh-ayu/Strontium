@@ -14,6 +14,7 @@
 #include <mc/client/renderer/blockactor/BlockActorRenderDispatcher.h>
 #include <mc/client/renderer/game/LevelRendererCamera.h>
 #include <mc/deps/core/math/Vec2.h>
+#include <mc/deps/minecraft_renderer/framebuilder/dragon/RenderMetadata.h>
 #include <mc/deps/core/math/Vec3.h>
 #include <mc/world/actor/Actor.h>
 #include <mc/world/actor/ActorType.h>
@@ -22,20 +23,13 @@
 #include <mc/world/level/block/Block.h>
 #include <mc/world/level/block/BlockType.h>
 #include <mc/world/level/block/actor/BlockActorType.h>
+#include <mc/world/level/block/actor/component/IVanillaRenderBlockActorComponent.h>
 
 #include <chrono>
 #include <cmath>
+#include <mutex>
 #include <optional>
 
-// The SDK only declares dragon::RenderMetadata. A size-matched definition lets the hook name the
-// exact BlockActorRenderDispatcher::render overload (mangled names depend on the type name only).
-// The value is never constructed, copied or read through this type; see RenderMetadataSlot.
-namespace dragon {
-struct RenderMetadata {
-    alignas(8) unsigned char opaque[56];
-};
-} // namespace dragon
-static_assert(sizeof(std::optional<dragon::RenderMetadata>) == 64);
 
 namespace sr {
 namespace {
@@ -51,10 +45,29 @@ std::uint64_t nanosSince(Clock::time_point start) {
 thread_local BaseActorRenderContext const* tWorldContext = nullptr;
 thread_local bool tInsideActorDraw = false;
 
-// Camera of the last world pass, for particle culling (particles may be extracted on other threads).
+// Camera of the last world pass, for particle culling (particles may be extracted on other
+// threads). Published as one snapshot; it expires when no world pass ran in the last two frames.
+struct CameraSnapshot {
+    Vec3d eye;
+    std::uint64_t frame = 0;
+    bool valid = false;
+};
 struct SharedCamera {
-    std::atomic<float> x{0}, y{0}, z{0};
-    std::atomic<bool> valid{false};
+    std::mutex mutex;
+    CameraSnapshot value;
+    void publish(Vec3d const& eye, std::uint64_t frame) {
+        std::lock_guard lock(mutex);
+        value = {eye, frame, true};
+    }
+    void invalidate() {
+        std::lock_guard lock(mutex);
+        value.valid = false;
+    }
+    std::optional<Vec3d> current(std::uint64_t frame) {
+        std::lock_guard lock(mutex);
+        if (!value.valid || frame > value.frame + 2) return std::nullopt;
+        return value.eye;
+    }
 } gCamera;
 
 // Game thread only.
@@ -129,7 +142,7 @@ bool shouldSkipActor(BaseActorRenderContext const& context, Actor& actor) {
     auto const* settings = activeSettings();
     if (!settings || !settings->config.entityCulling.enabled) return false;
     auto& counters = runtime().counters;
-    if (tWorldContext != &context) {
+    if (tWorldContext != &context || !onGameThread()) {
         counters.actorsOtherPass.add();
         return false;
     }
@@ -172,7 +185,7 @@ bool shouldSkipActor(BaseActorRenderContext const& context, Actor& actor) {
         return false;
     }
     auto const& occlusion = settings->config.occlusion;
-    if (distSq > static_cast<double>(occlusion.maxDistance) * occlusion.maxDistance || !onGameThread()) return false;
+    if (distSq > static_cast<double>(occlusion.maxDistance) * occlusion.maxDistance) return false;
 
     auto const& region = actor.getDimensionBlockSourceConst();
     auto const frame = runtime().frame.load(std::memory_order_relaxed);
@@ -257,12 +270,13 @@ std::uint64_t blockKey(BlockPos const& pos) {
            (static_cast<std::uint64_t>(static_cast<std::uint32_t>(pos.y) & 0xFFFu));
 }
 
-bool shouldSkipBlockActor(BaseActorRenderContext const& context, BlockSource const& region, Block const& block,
+bool shouldSkipBlockActor(BaseActorRenderContext const& context, BlockSource const& region,
+                          IVanillaRenderBlockActorComponent const& component, Block const& block,
                           BlockPos const& worldPos) {
     auto const* settings = activeSettings();
     if (!settings || !settings->config.blockEntityCulling.enabled) return false;
     auto& counters = runtime().counters;
-    if (tWorldContext != &context) {
+    if (tWorldContext != &context || !onGameThread()) {
         counters.blocksOtherPass.add();
         return false;
     }
@@ -275,18 +289,33 @@ bool shouldSkipBlockActor(BaseActorRenderContext const& context, BlockSource con
     auto const eye = cameraOf(context);
     if (!eye) return false;
     auto const type = block.getBlockType().mBlockEntityType;
-    if (neverOcclude(type)) return false;
+    if (neverOcclude(type) || component.isPermanentlyRendered()) return false;
 
     auto const& config = settings->config.blockEntityCulling;
-    // Signs, banners and beds draw outside their own cell, so the test box covers the neighbours.
+    // Signs, banners and beds draw outside their own cell, so the test box covers the neighbours
+    // and is widened to the block entity's own bounds when those are larger.
     double const x = worldPos.x, y = worldPos.y, z = worldPos.z;
-    Box const box{{x - 0.75, y - 0.75, z - 0.75}, {x + 1.75, y + 2.25, z + 1.75}};
+    Box box{{x - 0.75, y - 0.75, z - 0.75}, {x + 1.75, y + 2.25, z + 1.75}};
+    auto const& bounds = component.getAABB();
+    if (std::isfinite(bounds.min.x) && std::isfinite(bounds.min.y) && std::isfinite(bounds.min.z) &&
+        std::isfinite(bounds.max.x) && std::isfinite(bounds.max.y) && std::isfinite(bounds.max.z) &&
+        bounds.max.x >= bounds.min.x && bounds.max.y >= bounds.min.y && bounds.max.z >= bounds.min.z &&
+        !(bounds.max.x == 0 && bounds.max.y == 0 && bounds.max.z == 0 && bounds.min.x == 0 && bounds.min.y == 0 &&
+          bounds.min.z == 0)) {
+        // Very large bounds (beams, outlines) are never culled.
+        if (bounds.max.x - bounds.min.x > 64 || bounds.max.y - bounds.min.y > 64 || bounds.max.z - bounds.min.z > 64)
+            return false;
+        box.min = {std::min(box.min.x, bounds.min.x - 0.5), std::min(box.min.y, bounds.min.y - 0.5),
+                   std::min(box.min.z, bounds.min.z - 0.5)};
+        box.max = {std::max(box.max.x, bounds.max.x + 0.5), std::max(box.max.y, bounds.max.y + 0.5),
+                   std::max(box.max.z, bounds.max.z + 0.5)};
+    }
     double const distSq = distanceSq(*eye, box);
     if (config.distanceCulling && beyond(distSq, config.maxDistance)) {
         counters.blocksDistance.add();
         return true;
     }
-    if (!config.occlusion || !onGameThread()) return false;
+    if (!config.occlusion) return false;
     auto const& occlusion = settings->config.occlusion;
     if (distSq > static_cast<double>(occlusion.maxDistance) * occlusion.maxDistance) return false;
     auto const frame = runtime().frame.load(std::memory_order_relaxed);
@@ -298,16 +327,6 @@ bool shouldSkipBlockActor(BaseActorRenderContext const& context, BlockSource con
     return false;
 }
 
-// `std::optional<dragon::RenderMetadata>` is an incomplete type in the SDK. It is 64 bytes (see
-// RenderChunkDirectVertexData), so on the MSVC x64 ABI it is passed as a pointer to a temporary
-// that the callee destroys. The slot is forwarded untouched to the original.
-using RenderMetadataSlot = std::uintptr_t;
-constexpr std::size_t kRenderMetadataSize = 56; // TypedStorage<8, 56, dragon::RenderMetadata>
-
-// MSVC's std::optional<T> stores T first and its engaged flag right after it.
-bool renderMetadataEngaged(RenderMetadataSlot slot) {
-    return reinterpret_cast<unsigned char const*>(slot)[kRenderMetadataSize] != 0;
-}
 using BlockActorRenderFn = void (BlockActorRenderDispatcher::*)(
     BaseActorRenderContext&,
     BlockSource&,
@@ -322,33 +341,36 @@ using BlockActorRenderFn = void (BlockActorRenderDispatcher::*)(
     std::optional<dragon::RenderMetadata>
 );
 
+// The render metadata is taken by value (its copy constructor and destructor are exported), so
+// when the draw is skipped this function's own parameter is destroyed as usual on return.
 LL_TYPE_INSTANCE_HOOK(
     BlockActorDrawHook,
     ll::memory::HookPriority::Normal,
     BlockActorRenderDispatcher,
-    ll::memory::unchecked(static_cast<BlockActorRenderFn>(&BlockActorRenderDispatcher::render)),
+    static_cast<BlockActorRenderFn>(&BlockActorRenderDispatcher::render),
     void,
-    BaseActorRenderContext&            context,
-    BlockSource&                       region,
-    IVanillaRenderBlockActorComponent& component,
-    Block const&                       block,
-    Vec3 const&                        renderPos,
-    BlockPos const&                    worldPos,
-    bool                               alphaLayer,
-    mce::MaterialPtr const&            forcedMaterial,
-    mce::ClientTexture const*          forcedTexture,
-    int                                breakingAmount,
-    RenderMetadataSlot                 renderMetadata
+    BaseActorRenderContext&               context,
+    BlockSource&                          region,
+    IVanillaRenderBlockActorComponent&    component,
+    Block const&                          block,
+    Vec3 const&                           renderPos,
+    BlockPos const&                       worldPos,
+    bool                                  alphaLayer,
+    mce::MaterialPtr const&               forcedMaterial,
+    mce::ClientTexture const*             forcedTexture,
+    int                                   breakingAmount,
+    std::optional<dragon::RenderMetadata> renderMetadata
 ) {
     InFlight guard;
-    // The callee owns the temporary and destroys it. Skipping the call is only safe when the
-    // optional is empty, since there is then nothing to destroy; engaged ones are always drawn.
-    if (renderMetadata != 0 && shouldSkipBlockActor(context, region, block, worldPos)) {
-        if (!renderMetadataEngaged(renderMetadata)) return;
-        runtime().counters.blocksKeptForMetadata.add();
+    bool skip = false;
+    try {
+        skip = shouldSkipBlockActor(context, region, component, block, worldPos);
+    } catch (...) {
+        skip = false;
     }
+    if (skip) return;
     origin(context, region, component, block, renderPos, worldPos, alphaLayer, forcedMaterial, forcedTexture,
-           breakingAmount, renderMetadata);
+           breakingAmount, std::move(renderMetadata));
 }
 
 // ---- Particles --------------------------------------------------------------------------------
@@ -363,18 +385,29 @@ LL_TYPE_INSTANCE_HOOK(
     float               alpha
 ) {
     InFlight guard;
-    if (auto const* settings = activeSettings(); settings && settings->config.particleCulling.enabled &&
-                                                 settings->config.particleCulling.maxDistance > 0 &&
-                                                 gCamera.valid.load(std::memory_order_relaxed)) {
-        auto& counters = runtime().counters;
-        counters.particlesSeen.add();
-        auto const& p = mEmitterWorldPosition.get();
-        bool const known = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
-                           !(p.x == 0 && p.y == 0 && p.z == 0);
-        if (known) {
-            Vec3d const eye{gCamera.x.load(std::memory_order_relaxed), gCamera.y.load(std::memory_order_relaxed),
-                            gCamera.z.load(std::memory_order_relaxed)};
-            if (beyond(distanceSq(eye, Vec3d{p.x, p.y, p.z}), settings->config.particleCulling.maxDistance)) {
+    if (auto const* settings = activeSettings();
+        settings && settings->config.particleCulling.enabled && settings->config.particleCulling.maxDistance > 0) {
+        if (auto const eye = gCamera.current(runtime().frame.load(std::memory_order_relaxed))) {
+            auto& counters = runtime().counters;
+            counters.particlesSeen.add();
+            // The emitter's AABB covers its live particles; the origin is the fallback.
+            auto const& bounds = mAABB.get();
+            auto const& p = mEmitterWorldPosition.get();
+            auto finite = [](Vec3 const& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+            bool const knownOrigin = finite(p) && !(p.x == 0 && p.y == 0 && p.z == 0);
+            bool const knownBounds = finite(bounds.min) && finite(bounds.max) && bounds.max.x >= bounds.min.x &&
+                                     bounds.max.y >= bounds.min.y && bounds.max.z >= bounds.min.z &&
+                                     !(bounds.min.x == 0 && bounds.min.y == 0 && bounds.min.z == 0 &&
+                                       bounds.max.x == 0 && bounds.max.y == 0 && bounds.max.z == 0);
+            std::optional<double> distSq;
+            if (knownBounds) {
+                Box const box{{bounds.min.x, bounds.min.y, bounds.min.z}, {bounds.max.x, bounds.max.y, bounds.max.z}};
+                distSq = distanceSq(*eye, box);
+                if (knownOrigin) distSq = std::min(*distSq, distanceSq(*eye, Vec3d{p.x, p.y, p.z}));
+            } else if (knownOrigin) {
+                distSq = distanceSq(*eye, Vec3d{p.x, p.y, p.z});
+            }
+            if (distSq && beyond(*distSq, settings->config.particleCulling.maxDistance)) {
                 counters.particlesCulled.add();
                 return;
             }
@@ -402,12 +435,7 @@ LL_TYPE_INSTANCE_HOOK(
         BaseActorRenderContext const* previous;
         ~Restore() { tWorldContext = previous; }
     } restore{previous};
-    if (auto const eye = cameraOf(context)) {
-        gCamera.x.store(static_cast<float>(eye->x), std::memory_order_relaxed);
-        gCamera.y.store(static_cast<float>(eye->y), std::memory_order_relaxed);
-        gCamera.z.store(static_cast<float>(eye->z), std::memory_order_relaxed);
-        gCamera.valid.store(true, std::memory_order_relaxed);
-    }
+    if (auto const eye = cameraOf(context)) gCamera.publish(*eye, runtime().frame.load(std::memory_order_relaxed));
     origin(context, renderObj, client);
 }
 
@@ -436,13 +464,14 @@ bool installRenderHooks() {
     return false;
 }
 
-void uninstallRenderHooks() {
-    ParticleExtractHook::unhook();
-    BlockActorDrawHook::unhook();
-    ActorDrawShortHook::unhook();
-    ActorDrawHook::unhook();
-    WorldPassHook::unhook();
-    gCamera.valid.store(false, std::memory_order_relaxed);
+bool uninstallRenderHooks() {
+    bool ok = ParticleExtractHook::unhook();
+    ok = BlockActorDrawHook::unhook() && ok;
+    ok = ActorDrawShortHook::unhook() && ok;
+    ok = ActorDrawHook::unhook() && ok;
+    ok = WorldPassHook::unhook() && ok;
+    gCamera.invalidate();
+    return ok;
 }
 
 void requestCacheReset() { gOcclusion.resetRequested.store(true, std::memory_order_relaxed); }

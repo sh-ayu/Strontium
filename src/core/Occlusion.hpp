@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -57,18 +58,22 @@ RayResult castRay(Vec3d const& from, Vec3d const& to, IsOccluder&& isOccluder, i
     axis(from.y, dy, sy, ty, ddy);
     axis(from.z, dz, sz, tz, ddz);
 
-    // A ray never needs more steps than the Manhattan distance between its end cells.
-    long long remaining = std::llabs(static_cast<long long>(end.x) - cell.x) +
-                          std::llabs(static_cast<long long>(end.y) - cell.y) +
-                          std::llabs(static_cast<long long>(end.z) - cell.z);
-    while (remaining-- > 0) {
-        if (tx < ty) {
-            if (tx < tz) cell.x += sx, tx += ddx;
-            else cell.z += sz, tz += ddz;
-        } else {
-            if (ty < tz) cell.y += sy, ty += ddy;
-            else cell.z += sz, tz += ddz;
-        }
+    // Each axis stops at the end cell. When the ray crosses two or three cell boundaries at the
+    // same point it only touches the cells in between at an edge or corner, so all of those axes
+    // advance together and the touched cells are not tested (biased towards "visible").
+    auto settle = [](int c, int e, double& t) {
+        if (c == e) t = INFINITY;
+    };
+    settle(cell.x, end.x, tx);
+    settle(cell.y, end.y, ty);
+    settle(cell.z, end.z, tz);
+    constexpr double tie = 1e-9;
+    while (!(cell == end)) {
+        double const t = std::min(tx, std::min(ty, tz));
+        if (!std::isfinite(t)) break;
+        if (tx <= t + tie) cell.x += sx, tx += ddx, settle(cell.x, end.x, tx);
+        if (ty <= t + tie) cell.y += sy, ty += ddy, settle(cell.y, end.y, ty);
+        if (tz <= t + tie) cell.z += sz, tz += ddz, settle(cell.z, end.z, tz);
         if (cell == end) return RayResult::Clear;
         if (budget <= 0) return RayResult::OutOfBudget;
         --budget;
@@ -79,8 +84,13 @@ RayResult castRay(Vec3d const& from, Vec3d const& to, IsOccluder&& isOccluder, i
 
 enum class Visibility { Visible, Hidden, Unknown };
 
-// A box is hidden only when the rays to its centre and to all eight (slightly inset) corners are
-// blocked. Any clear ray, or running out of budget, keeps it visible.
+// Upper bound on sample points per box; bigger boxes are reported visible without testing.
+inline constexpr int kMaxBoxSamples = 128;
+
+// A box is hidden only when the rays to every sample point are blocked. The points cover the box
+// faces that face the eye in a grid finer than one block: the view through a one-block gap
+// widens with distance, so it cannot fall between two points on a face behind the gap. Any clear
+// ray, running out of budget, or a box too large to sample keeps it visible.
 template <class IsOccluder>
 Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, int& budget) {
     if (eye.x >= box.min.x && eye.x <= box.max.x && eye.y >= box.min.y && eye.y <= box.max.y &&
@@ -88,27 +98,52 @@ Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, in
         return Visibility::Visible;
     }
     constexpr double inset = 0.05;
-    double const x0 = box.min.x + inset, x1 = box.max.x - inset;
-    double const y0 = box.min.y + inset, y1 = box.max.y - inset;
-    double const z0 = box.min.z + inset, z1 = box.max.z - inset;
-    std::array<Vec3d, 9> const points{{
-        {(box.min.x + box.max.x) * 0.5, (box.min.y + box.max.y) * 0.5, (box.min.z + box.max.z) * 0.5},
-        {x0, y0, z0},
-        {x1, y1, z1},
-        {x0, y1, z0},
-        {x1, y0, z1},
-        {x1, y0, z0},
-        {x0, y1, z1},
-        {x1, y1, z0},
-        {x0, y0, z1},
-    }};
-    for (auto const& point : points) {
-        switch (castRay(eye, point, isOccluder, budget)) {
+    constexpr double spacing = 0.9;
+    double const lo[3] = {box.min.x + inset, box.min.y + inset, box.min.z + inset};
+    double const hi[3] = {box.max.x - inset, box.max.y - inset, box.max.z - inset};
+    double const e[3] = {eye.x, eye.y, eye.z};
+    double const bmin[3] = {box.min.x, box.min.y, box.min.z};
+    double const bmax[3] = {box.max.x, box.max.y, box.max.z};
+    auto steps = [&](int a) { return std::max(1, static_cast<int>(std::ceil((hi[a] - lo[a]) / spacing))); };
+    int const n[3] = {steps(0), steps(1), steps(2)};
+
+    std::array<Vec3d, kMaxBoxSamples> points;
+    int count = 0;
+    for (int axis = 0; axis < 3; ++axis) {
+        double face;
+        if (e[axis] < bmin[axis]) face = lo[axis];
+        else if (e[axis] > bmax[axis]) face = hi[axis];
+        else continue;
+        int const u = (axis + 1) % 3, v = (axis + 2) % 3;
+        for (int i = 0; i <= n[u]; ++i) {
+            for (int j = 0; j <= n[v]; ++j) {
+                if (count == kMaxBoxSamples) return Visibility::Visible;
+                double c[3];
+                c[axis] = face;
+                c[u] = lo[u] + (hi[u] - lo[u]) * i / n[u];
+                c[v] = lo[v] + (hi[v] - lo[v]) * j / n[v];
+                points[count++] = {c[0], c[1], c[2]};
+            }
+        }
+    }
+    // Test the point nearest the box centre first: it is the most likely to be clear.
+    Vec3d const centre{(box.min.x + box.max.x) * 0.5, (box.min.y + box.max.y) * 0.5, (box.min.z + box.max.z) * 0.5};
+    auto nearest = std::min_element(points.begin(), points.begin() + count, [&](Vec3d const& a, Vec3d const& b) {
+        auto d = [&](Vec3d const& p) {
+            return (p.x - centre.x) * (p.x - centre.x) + (p.y - centre.y) * (p.y - centre.y) +
+                   (p.z - centre.z) * (p.z - centre.z);
+        };
+        return d(a) < d(b);
+    });
+    if (count > 0) std::iter_swap(points.begin(), nearest);
+    for (int k = 0; k < count; ++k) {
+        switch (castRay(eye, points[k], isOccluder, budget)) {
         case RayResult::Clear: return Visibility::Visible;
         case RayResult::OutOfBudget: return Visibility::Unknown;
         case RayResult::Blocked: break;
         }
     }
+    if (count == 0) return Visibility::Visible;
     return Visibility::Hidden;
 }
 

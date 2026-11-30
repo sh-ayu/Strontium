@@ -88,7 +88,9 @@ public:
     ll::io::Logger& logger() { return mSelf->getLogger(); }
 
 private:
-    bool reload(bool force);
+    // initial: first load at startup, falls back to defaults. Otherwise a failed read keeps the
+    // last good config. force: apply even when the file text is unchanged.
+    bool reload(bool force, bool initial = false);
     void publishLocked();
     void watch(std::stop_token stop);
     void queueMessage(std::string message);
@@ -104,7 +106,7 @@ private:
     ConfigData mConfig;
     std::optional<bool> mEnabledOverride;
     std::vector<std::unique_ptr<Settings const>> mPublished; // kept alive until disable()
-    std::optional<bool> mPowerThrottlingDisabled;
+    bool mPowerThrottlingDisabled = false; // true while this mod has opted the process out
     bool mReloadRequested = false;
     std::deque<std::string> mMessages;
     std::jthread mWorker;
@@ -112,6 +114,7 @@ private:
 
     // Game thread only.
     Bench mBench;
+    Settings const* mBenchSettings = nullptr; // settings in effect when the benchmark started
     Clock::time_point mStatsWindowStart = Clock::now();
     std::uint64_t mStatsWindowFrames = 0;
     StatsSnapshot mLastStats; // guarded by mMutex
@@ -121,8 +124,8 @@ private:
 Mod mod;
 
 LL_TYPE_INSTANCE_HOOK(FrameHook, ll::memory::HookPriority::Normal, MinecraftGame, &MinecraftGame::$update, void) {
-    origin();
     InFlight guard;
+    origin();
     try {
         mod.afterFrame();
     } catch (std::exception const& error) {
@@ -132,13 +135,11 @@ LL_TYPE_INSTANCE_HOOK(FrameHook, ll::memory::HookPriority::Normal, MinecraftGame
 
 LL_TYPE_INSTANCE_HOOK(CommandHook, ll::memory::HookPriority::Normal, LoopbackPacketSender,
                       &LoopbackPacketSender::$sendToServer, void, Packet& packet) {
-    {
-        InFlight guard;
-        try {
-            if (mod.handlePacket(packet)) return;
-        } catch (std::exception const& error) {
-            mod.logger().error("Command handling failed: {}", error.what());
-        }
+    InFlight guard;
+    try {
+        if (mod.handlePacket(packet)) return;
+    } catch (std::exception const& error) {
+        mod.logger().error("Command handling failed: {}", error.what());
     }
     origin(packet);
 }
@@ -164,30 +165,29 @@ bool Mod::load() {
     } catch (std::exception const& error) {
         logger().warn("Unable to prepare config.json: {}", error.what());
     }
-    reload(true);
+    reload(true, true);
     return true;
 }
 
-bool Mod::reload(bool force) {
+bool Mod::reload(bool force, bool initial) {
     auto text = readBounded(mConfigPath);
-    if (!text) {
-        if (force) logger().warn("config.json is unreadable or larger than 64 KiB. Using defaults.");
-        if (!force) return false;
-    }
     if (!force && text == mLastConfigText) return true;
     mLastConfigText = text;
     ConfigData config;
-    if (text) {
+    if (!text) {
+        logger().warn("config.json is unreadable or larger than 64 KiB.{}", initial ? " Using defaults." : "");
+        if (!initial) return false;
+    } else {
         try {
             config = parseConfig(*text);
         } catch (std::exception const& error) {
-            logger().warn("Unable to load config.json: {}", error.what());
-            if (!force) return false;
+            logger().warn("Unable to load config.json: {}{}", error.what(), initial ? ". Using defaults." : "");
+            if (!initial) return false;
             config = ConfigData{};
         }
     }
     std::lock_guard lock(mMutex);
-    if (force || mConfig.enabled != config.enabled) mEnabledOverride.reset();
+    if (initial || mConfig.enabled != config.enabled) mEnabledOverride.reset();
     mConfig = config;
     publishLocked();
     requestCacheReset();
@@ -198,11 +198,14 @@ void Mod::publishLocked() {
     auto settings = std::make_unique<Settings>();
     settings->config = mConfig;
     settings->active = mRunning && mEnabledOverride.value_or(mConfig.enabled);
-    runtime().settings.store(settings.get(), std::memory_order_release);
+    // Own it before publishing it, so a failed allocation cannot leave a dangling pointer behind.
     mPublished.push_back(std::move(settings));
+    runtime().settings.store(mPublished.back().get(), std::memory_order_release);
 
+    // The process setting is only touched once this mod has changed it, so a state set by
+    // something else is left alone while the option is off.
     bool const wantDisabled = mRunning && mConfig.system.disablePowerThrottling;
-    if (mPowerThrottlingDisabled != wantDisabled) {
+    if (wantDisabled != mPowerThrottlingDisabled) {
         if (setPowerThrottlingDisabled(wantDisabled)) mPowerThrottlingDisabled = wantDisabled;
         else logger().warn("Unable to change the process power throttling state");
     }
@@ -245,26 +248,29 @@ bool Mod::disable() {
     {
         std::lock_guard lock(mMutex);
         mRunning = false;
-        publishLocked();
+        publishLocked(); // culling off and power throttling restored before the hooks go away
     }
-    uninstallRenderHooks();
+    mBench.cancel();
+    runtime().bypass.store(false);
+    bool const renders = uninstallRenderHooks();
     bool const commands = CommandHook::unhook();
     bool const frames = FrameHook::unhook();
-    runtime().bypass.store(false);
 
     // Wait for hook bodies that were already running when the hooks were removed.
     auto const deadline = Clock::now() + 2s;
     while (runtime().inFlight.load(std::memory_order_acquire) > 0 && Clock::now() < deadline) {
         std::this_thread::sleep_for(1ms);
     }
-    if (runtime().inFlight.load() == 0) {
+    bool const drained = runtime().inFlight.load(std::memory_order_acquire) == 0;
+    if (drained) {
         std::lock_guard lock(mMutex);
         runtime().settings.store(nullptr, std::memory_order_release);
         mPublished.clear();
     } else {
-        logger().warn("Render hooks still running at disable; keeping settings alive");
+        logger().warn("Hook bodies still running at disable; keeping settings alive");
     }
-    return commands && frames;
+    if (!renders || !commands || !frames) logger().warn("Some hooks could not be removed");
+    return renders && commands && frames && drained;
 }
 
 void Mod::watch(std::stop_token stop) {
@@ -336,6 +342,11 @@ void Mod::afterFrame() {
         mLastStats = s;
     }
 
+    if (mBench.running() && rt.settings.load(std::memory_order_acquire) != mBenchSettings) {
+        mBench.cancel();
+        rt.bypass.store(false, std::memory_order_relaxed);
+        queueMessage("Benchmark cancelled: settings changed during the run.");
+    }
     if (mBench.running()) {
         auto const report = mBench.frame(now);
         rt.bypass.store(mBench.bypass(), std::memory_order_relaxed);
@@ -432,7 +443,13 @@ bool Mod::handlePacket(Packet const& packet) {
         break;
     }
     case CommandKind::Stats: lines = statsText(); break;
-    case CommandKind::Bench:
+    case CommandKind::Bench: {
+        auto const* settings = runtime().settings.load(std::memory_order_acquire);
+        if (!settings || !settings->active) {
+            lines.push_back("Strontium is off. Run /stro on before the benchmark.");
+            break;
+        }
+        mBenchSettings = settings;
         mBench.start(Clock::now(), command.seconds);
         runtime().bypass.store(true);
         lines.push_back(fmt::format(
@@ -441,6 +458,7 @@ bool Mod::handlePacket(Packet const& packet) {
             command.seconds
         ));
         break;
+    }
     case CommandKind::BenchStop:
         mBench.cancel();
         runtime().bypass.store(false);

@@ -30,12 +30,13 @@ void Bench::start(Clock::time_point now, double measureSeconds, double warmSecon
     mOff.clear();
     mOn.clear();
     enter(Phase::WarmOff, now);
+    mLastFrame.reset();
 }
 
 void Bench::enter(Phase phase, Clock::time_point now) {
+    // The previous frame time is kept, so the first interval of a phase is not lost.
     mPhase = phase;
     mPhaseStart = now;
-    mLastFrame.reset();
 }
 
 std::optional<std::string> Bench::frame(Clock::time_point now) {

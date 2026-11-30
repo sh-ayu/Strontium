@@ -57,7 +57,7 @@ Runtime& runtime();
 
 // Render hook installation. Returns false (with everything rolled back) if any hook fails.
 bool installRenderHooks();
-void uninstallRenderHooks();
+bool uninstallRenderHooks();
 // Called on the game thread once per frame, after the frame is done.
 void onFrameEnd(std::uint64_t frame);
 // Drops cached occlusion results (on level change or config reload).

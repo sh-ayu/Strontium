@@ -1,0 +1,39 @@
+# Strontium 作業メモ
+
+- 目的: Sodium 相当の「クライアント専用・サーバー非依存」軽量化 Mod（LeviLamina Client 26.60.x / Bedrock 1.26.60.05）。画質とゲーム挙動の維持、外部サーバーでの動作が条件。
+- 名称: 仮称 Strontium（元素名。Sodium 等の既存名を避けた）。コマンド `/stro`・`/strontium`（`.` 接頭辞も可、サーバーへは送らない）。
+- 対象インスタンス: `%LOCALAPPDATA%\LeviLauncher\Instances\マイ1.26.60.05インスタンス\mods\Strontium`
+- Git: `Strontium/` 単体リポジトリ（未公開）。
+- ビルド: PowerShell から `xmake f -p windows -a x64 -m release --with_mod=y -y` → `xmake build Strontium`。Git Bash から xmake を叩くと msys 扱いになり entt のインストールに失敗する。単体テストは `--with_mod=n` で `strontium_tests`。
+
+## 調査結果（2026-11-30、SDK 26.60.8 ヘッダー）
+
+| 候補 | フック先（MCAPI） | 判断 |
+| --- | --- | --- |
+| エンティティ描画 | `ActorRenderDispatcher::render`（6 引数・3 引数） | 採用。距離・遮蔽カリング |
+| ワールド描画パスの識別 | `LevelRendererCamera::$render` に渡る `BaseActorRenderContext` | 採用。同じコンテキストの描画だけを対象にし、UI のペーパードール・取引画面・影パス等は素通し |
+| ブロックエンティティ | `BlockActorRenderDispatcher::render`（11 引数、worldPos あり） | 採用。`std::optional<dragon::RenderMetadata>`（64B、SDK では不完全型）は隠しポインタ渡しのスロットを素通しで転送。optional が空のときだけ省略（中身があると呼び出し先が破棄するため省略不可）|
+| パーティクル | `ParticleSystem::ParticleEmitterActual::$extractForRendering` | 採用。tick は止めず描画抽出のみ省略 |
+| 遮蔽物判定 | `BlockType::mIsOpaqueFullBlock` | 採用。不透明フルブロックのみ遮蔽物 |
+| 名前タグ | `$extractNameTags` は MCNAPI | 不可（シンボルなし） |
+| 視錐台 | `LevelRendererCamera::cullerIsVisible` | 見送り。バニラが既に行っている可能性が高い |
+| チャンク描画・RenderDragon 本体 | 非公開 | 不可。ここが Java Sodium との最大の差 |
+
+- 遮蔽判定のレイは描画スレッド＝`MinecraftGame::$update` のスレッドでのみ実行（別スレッドなら距離判定のみ）。
+- 予算超過・不明時は常に「描画する」側に倒す。隠れた対象は毎フレーム再判定、見えている対象は N フレームごと。
+
+## 効果の見込み（未計測）
+
+- 効果が出るのはエンティティやブロックエンティティが多い場面（Mob トラップ、大量のドロップ、チェスト倉庫、看板の多いロビー）。何もない地形ではほぼ変わらない。
+- 計測手段: `/stro stats`（1 秒あたりの対象数・カリング数・判定コスト・推定削減時間）、`/stro bench [秒]`（同じ場所で OFF→ON の平均 FPS と 1% low を比較）。
+
+## 既知の制限
+
+- 影（Vibrant Visuals 等）を同じ描画コンテキストで描いている場合、遮蔽で省いたエンティティの影も消える可能性がある。影カメラ（`LevelRendererShadowCamera`）は `LevelRendererCamera` の派生ではないため別パスなら対象外になるが、実機で未確認。
+- 遮蔽判定は「カメラ側の面に 0.9 ブロック間隔で打った点へのレイがすべて遮られたら隠れている」とみなす近似。点が 128 を超える大きな対象は判定せず描画する。
+
+## 記録
+
+- 2026-11-30: 初版。`strontium_tests` 95 件成功。DLL ビルド成功。
+- 2026-11-30: GPT（gpt-6.2-sol）の初見レビュー 12 件を反映。`dragon::RenderMetadata` は SDK に完全な定義があったので実型の値渡しに変更（ダミー型と生スロット転送を廃止）、描画判定をゲームスレッドに限定、パーティクルのカメラを一括スナップショット化しエミッター AABB で距離判定、ブロックエンティティは `isPermanentlyRendered`/`getAABB` を考慮、DDA の角の同時交差を可視側に修正、箱のサンプリングを面の格子に変更、無効化時の inFlight 計数を detour 全体に拡大、設定公開前に所有権を確保、再読込失敗時は直前の設定を保持、ベンチは OFF 時の開始を拒否し設定変更で中止、電力設定は自分が変えたときだけ戻す。`strontium_tests` 102 件成功、DLL ビルド成功（警告なし）。
+- 配置: 上記インスタンスへ新規配置。SHA-256 `9C4BE35A38D8CDC2F486386D6B4D3BB58DC05AE9FD0DF5AAECAA61F728F1F8C2` でビルド成果物と一致。初回なのでバックアップ対象なし。起動ログ・ゲーム内確認は未実施。
