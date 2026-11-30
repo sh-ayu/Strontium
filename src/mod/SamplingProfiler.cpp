@@ -371,6 +371,10 @@ ProfileResult runSamplingProfile(double seconds, std::filesystem::path const& ou
     Symbolizer symbols(modules, outputDir.parent_path() / "symbols" / "map.txt");
     struct Counts {
         std::unordered_map<std::uintptr_t, std::uint64_t> exclusive, inclusive;
+        // Caller chains (up to 4 frames above the leaf), keyed by leaf function.
+        std::unordered_map<std::uintptr_t, std::map<std::vector<std::uintptr_t>, std::uint64_t>> callers;
+        // Direct callees of each function, for walking hot paths top-down.
+        std::unordered_map<std::uintptr_t, std::unordered_map<std::uintptr_t, std::uint64_t>> children;
     };
     std::vector<Counts> perThread(threads.size());
     for (auto const& s : samples) {
@@ -378,6 +382,12 @@ ProfileResult runSamplingProfile(double seconds, std::filesystem::path const& ou
         std::uintptr_t starts[kMaxDepth];
         for (int d = 0; d < s.depth; ++d) starts[d] = symbols.functionStart(s.pcs[d]);
         ++c.exclusive[starts[0]];
+        std::vector<std::uintptr_t> chain;
+        for (int d = 1; d < s.depth && d <= 4; ++d) chain.push_back(starts[d]);
+        ++c.callers[starts[0]][chain];
+        for (int d = 1; d < s.depth; ++d) {
+            if (starts[d] != starts[d - 1]) ++c.children[starts[d]][starts[d - 1]];
+        }
         for (int d = 0; d < s.depth; ++d) {
             bool seen = false;
             for (int e = 0; e < d && !seen; ++e) seen = starts[e] == starts[d];
@@ -436,6 +446,49 @@ ProfileResult runSamplingProfile(double seconds, std::filesystem::path const& ou
         for (auto const& [fn, n] : top(perThread[i].inclusive, 60)) {
             std::snprintf(line, sizeof line, "%6.2f%%  %s\n", 100.0 * n / total, symbols.name(fn).c_str());
             out << line;
+        }
+        // Who calls the hottest leaves.
+        out << "-- callers of the top self-time functions --\n";
+        for (auto const& [fn, n] : top(perThread[i].exclusive, 12)) {
+            std::snprintf(line, sizeof line, "%6.2f%%  %s\n", 100.0 * n / total, symbols.name(fn).c_str());
+            out << line;
+            std::vector<std::pair<std::vector<std::uintptr_t>, std::uint64_t>> chains(
+                perThread[i].callers[fn].begin(), perThread[i].callers[fn].end()
+            );
+            std::sort(chains.begin(), chains.end(), [](auto const& a, auto const& b) { return a.second > b.second; });
+            for (std::size_t k = 0; k < chains.size() && k < 4; ++k) {
+                std::snprintf(line, sizeof line, "        %5.2f%%  <- ", 100.0 * chains[k].second / total);
+                out << line;
+                for (std::size_t d = 0; d < chains[k].first.size(); ++d) {
+                    if (d) out << "  <-  ";
+                    out << symbols.name(chains[k].first[d]);
+                }
+                out << "\n";
+            }
+        }
+        // Top-down hot path from the busiest function: follow the heaviest child at each level.
+        out << "-- hot path (heaviest child at each level) --\n";
+        if (!perThread[i].inclusive.empty()) {
+            auto const root = top(perThread[i].inclusive, 1)[0].first;
+            std::uintptr_t node = root;
+            std::unordered_set<std::uintptr_t> visited;
+            for (int level = 0; level < 40 && visited.insert(node).second; ++level) {
+                std::snprintf(line, sizeof line, "%6.2f%%  %*s%s\n", 100.0 * perThread[i].inclusive[node] / total, level,
+                              "", symbols.name(node).c_str());
+                out << line;
+                auto const& kids = perThread[i].children[node];
+                if (kids.empty()) break;
+                // Show siblings above 2% so branches are visible too.
+                std::vector<std::pair<std::uintptr_t, std::uint64_t>> sorted(kids.begin(), kids.end());
+                std::sort(sorted.begin(), sorted.end(), [](auto const& a, auto const& b) { return a.second > b.second; });
+                for (std::size_t k = 1; k < sorted.size() && k < 6; ++k) {
+                    if (100.0 * sorted[k].second / total < 2.0) break;
+                    std::snprintf(line, sizeof line, "        %*s(also %.2f%% %s)\n", level, "",
+                                  100.0 * sorted[k].second / total, symbols.name(sorted[k].first).c_str());
+                    out << line;
+                }
+                node = sorted[0].first;
+            }
         }
     }
     return result;
