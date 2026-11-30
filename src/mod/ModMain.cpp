@@ -641,7 +641,9 @@ bool Mod::handlePacket(Packet const& packet) {
                     logger().warn("Symbol map: {}", result.error);
                     queueMessage("Symbol map failed: " + result.error);
                 } else {
-                    logger().info("Symbol map: {} of {} names resolved", result.resolved, result.names);
+                    logger().info("Symbol map: {} of {} names resolved ({} unknown, {} outside the game)",
+                                  result.resolved, result.names, result.missing, result.outside);
+                    for (auto const& sample : result.samples) logger().info("  {}", sample);
                     queueMessage(fmt::format("Symbol map: {} of {} names resolved.", result.resolved, result.names));
                 }
             } catch (std::exception const& error) {

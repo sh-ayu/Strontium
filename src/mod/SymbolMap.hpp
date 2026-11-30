@@ -3,12 +3,16 @@
 #include <cstddef>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace sr {
 
 struct SymbolMapResult {
     std::size_t names = 0;
     std::size_t resolved = 0;
+    std::size_t missing = 0; // unknown to the symbol data (declared but not in this build)
+    std::size_t outside = 0; // resolved outside the game executable
+    std::vector<std::string> samples;
     std::string error;
 };
 
