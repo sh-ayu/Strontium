@@ -5,6 +5,7 @@
 #include "core/ConfigJson.hpp"
 #include "mod/Runtime.hpp"
 #include "mod/SystemTweaks.hpp"
+#include "mod/SamplingProfiler.hpp"
 #include "mod/UiListenerProfile.hpp"
 
 #include <ll/api/memory/Hook.h>
@@ -126,6 +127,8 @@ private:
     bool mQueueProblemLogged = false;
     std::optional<Clock::time_point> mStatsDueAt; // guarded by mMutex
     bool mUiProfileRequest = false;                // guarded by mMutex
+    std::jthread mSampler;                         // /stro sample worker
+    std::atomic<bool> mSamplerBusy{false};
     std::optional<Clock::time_point> mUiProfileStartAt, mUiProfileEndAt; // game thread only
 };
 
@@ -266,6 +269,8 @@ bool Mod::disable() {
     mBench.cancel();
     runtime().bypass.store(false);
     if (uiProfileRunning()) stopUiProfile(); // puts the original UI listeners back
+    mSampler.request_stop();
+    if (mSampler.joinable()) mSampler.join();
     mUiProfileStartAt.reset();
     mUiProfileEndAt.reset();
     // Culling is already off, so hook bodies only pass through to the original. Let the ones in
@@ -592,6 +597,35 @@ bool Mod::handlePacket(Packet const& packet) {
         lines.push_back("Close the chat. Statistics for normal play follow in 3 s.");
         break;
     }
+    case CommandKind::Sample: {
+        if (mSamplerBusy.exchange(true)) {
+            lines.push_back("A sampling run is already in progress.");
+            break;
+        }
+        if (mSampler.joinable()) mSampler.join();
+        auto const dir = mSelf->getModDir() / "profiles";
+        double const seconds = command.seconds;
+        mSampler = std::jthread([this, dir, seconds](std::stop_token stop) {
+            try {
+                // Give the player 2 s to close the chat.
+                for (int i = 0; i < 20 && !stop.stop_requested(); ++i) std::this_thread::sleep_for(100ms);
+                if (!stop.stop_requested()) {
+                    logger().info("Sampling profile started ({} s)", seconds);
+                    auto result = runSamplingProfile(seconds, dir, [&] { return stop.stop_requested(); });
+                    logger().info("Sampling profile written to {}", result.reportPath.string());
+                    for (auto& line : result.summary) queueMessage(std::move(line));
+                    queueMessage("Profile saved: " + result.reportPath.filename().string());
+                }
+            } catch (std::exception const& error) {
+                logger().error("Sampling profile failed: {}", error.what());
+                queueMessage("Sampling profile failed. See the log.");
+            }
+            mSamplerBusy.store(false);
+        });
+        lines.push_back(fmt::format("Close the chat. Sampling starts in 2 s and runs {} s (the game may stutter slightly).",
+                                    command.seconds));
+        break;
+    }
     case CommandKind::UiProfile: {
         std::lock_guard lock(mMutex);
         mUiProfileRequest = true;
@@ -624,7 +658,7 @@ bool Mod::handlePacket(Packet const& packet) {
         lines.push_back("Benchmark cancelled.");
         break;
     case CommandKind::Help:
-        lines.push_back("/stro [status | on | off | toggle | reload | stats | uiprofile | bench [5-60 | stop] | help]");
+        lines.push_back("/stro [status | on | off | toggle | reload | stats | uiprofile | sample [3-30] | bench [5-60 | stop] | help]");
         break;
     case CommandKind::Invalid: lines.push_back(command.error); break;
     }

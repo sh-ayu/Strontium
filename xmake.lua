@@ -22,6 +22,7 @@ if has_config("with_mod") then
         set_symbols("debug")
         add_defines("NOMINMAX", "UNICODE", "_HAS_CXX23=1", "LL_PLAT_C")
         add_cxflags("/utf-8")
+        add_syslinks("dbghelp", "pdh", "psapi", "winmm")
         add_includedirs("src")
         add_files("src/core/*.cpp", "src/mod/*.cpp")
         add_packages("levilamina", "nlohmann_json")

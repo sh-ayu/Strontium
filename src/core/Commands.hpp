@@ -7,12 +7,12 @@
 
 namespace sr {
 
-enum class CommandKind { NotOurs, Status, On, Off, Toggle, Reload, Stats, UiProfile, Bench, BenchStop, Help, Invalid };
+enum class CommandKind { NotOurs, Status, On, Off, Toggle, Reload, Stats, UiProfile, Sample, Bench, BenchStop, Help, Invalid };
 
 struct ParsedCommand {
     CommandKind kind = CommandKind::NotOurs;
     std::string error;
-    int seconds = 10; // Bench measurement length per phase.
+    int seconds = 10; // Bench phase length, or sampling length for Sample.
 };
 
 // Accepts "/strontium ...", "/stro ...", and the same with a leading '.' (chat).

@@ -288,6 +288,9 @@ void testCommands() {
     CHECK(parseCommand("/STRO Toggle").kind == CommandKind::Toggle);
     CHECK(parseCommand("/stro stats").kind == CommandKind::Stats);
     CHECK(parseCommand(".stro uiprofile").kind == CommandKind::UiProfile);
+    CHECK(parseCommand(".stro sample").kind == CommandKind::Sample);
+    CHECK(parseCommand(".stro sample 20").seconds == 20);
+    CHECK(parseCommand(".stro sample 99").kind == CommandKind::Invalid);
     CHECK(parseCommand("/stro bench").kind == CommandKind::Bench);
     CHECK(parseCommand("/stro bench").seconds == 10);
     CHECK(parseCommand("/stro bench 20").seconds == 20);

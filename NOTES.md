@@ -125,3 +125,10 @@
 - 結果（Mod なし、DLL 04AFEC84…）: 137 FPS、7.30 ms。判定コスト 0.46 → 0.188 ms（セル判定 15,455 回に対しワールド参照 118 回）。ワールド描画 2.37、描画準備 1.01、UI 1.51（本体 0.54、LightweightHud 0.96）、フレーム終了処理 0.90、ゲームロジック 0.42。72 体中 38.7 体を遮蔽で ShadowOnly に変更。
 - ベンチ: OFF 142.3 → ON 142.5 FPS（+0.2%）、1% low 88.1 → 94.0（+6.7%）。平均 FPS はほぼ変わらず、1% low だけ改善。
 - 結論: バニラの Bedrock クライアントには、Mod から外せる大きな CPU ボトルネックがない。データ駆動のエンティティ描画は軽く、ShadowOnly でも平均 FPS は伸びない。この環境で大きいのは自作 Mod 側（SoundRadar 約 7 ms、MotionBlur 約 5 ms、Present フック系 約 2 ms、LightweightHud 約 1 ms）。
+
+## 2026-12-01 RenderDragon 内部の解析に着手（サンプリングプロファイラ）
+
+- ユーザー依頼: 安全なフックに限定せず、逆アセンブル・GPU プロファイリングで地形描画・チャンクメッシュ生成・描画準備のボトルネックを特定し、根本的な改善の実現可能性を検証する。
+- 外していた 28 個の Mod は元に戻した（mods 31 個、mods_disabled には作業前からある HotbarKeybinds のみ）。
+- 道具: `bedrock_runtime_data` は暗号化または圧縮されていて読めないが、PreLoader.dll が逆引き `pl_lookup_symbol_disp(void*, size_t*, unsigned*)` / `pl_free_lookup_result` をエクスポートしている（preloader v1.16.2 の `pl/SymbolProvider.h`）。WPR は OS 標準で入っているが WPA/xperf は未導入。
+- `/stro sample [3-30]`: CPU 上位 12 スレッドを約 1 ms ごとに一時停止してスタックを記録する（事前に読んだ各モジュールの `.pdata` と `RtlVirtualUnwind` で巻き戻し、停止中はメモリ確保・ロック取得なし、SEH で保護）。終了後に PreLoader で名前解決し、スレッドごとの exclusive/inclusive 上位と CPU 使用率、PDH の GPU 3D エンジン使用率を `mods/Strontium/profiles/profile-*.txt` に出力する。テスト 120 件成功、DLL SHA-256 `6924A963D773C42CD5E128F87E11B0D053DA41BBB5E3BB39226B8C1C954E29D8`、配置済み。

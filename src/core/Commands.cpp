@@ -33,6 +33,19 @@ ParsedCommand parseCommand(std::string_view text) {
     if (words.size() == 1) return {CommandKind::Status};
 
     std::string const& arg = words[1];
+    if (arg == "sample") {
+        if (words.size() == 2) return {CommandKind::Sample};
+        if (words.size() > 3) return {CommandKind::Invalid, "Usage: /stro sample [3-30]"};
+        int seconds = 0;
+        auto const& value = words[2];
+        auto const [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), seconds);
+        if (ec != std::errc{} || ptr != value.data() + value.size() || seconds < 3 || seconds > 30) {
+            return {CommandKind::Invalid, "Usage: /stro sample [3-30]"};
+        }
+        ParsedCommand command{CommandKind::Sample};
+        command.seconds = seconds;
+        return command;
+    }
     if (arg == "bench") {
         if (words.size() == 2) return {CommandKind::Bench};
         if (words.size() > 3) return {CommandKind::Invalid, "Usage: /stro bench [5-60 | stop]"};
