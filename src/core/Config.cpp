@@ -1,0 +1,31 @@
+#include "core/Config.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace sr {
+namespace {
+
+void clampDistance(int& value) {
+    // 0 means "no limit"; anything else is kept within the furthest Bedrock render distance.
+    value = std::clamp(value, 0, 1024);
+}
+
+} // namespace
+
+void sanitize(ConfigData& config) {
+    config.version = 1;
+    clampDistance(config.entityCulling.mobDistance);
+    clampDistance(config.entityCulling.itemDistance);
+    clampDistance(config.entityCulling.projectileDistance);
+    clampDistance(config.entityCulling.playerDistance);
+    config.blockEntityCulling.maxDistance = std::clamp(config.blockEntityCulling.maxDistance, 8, 1024);
+    clampDistance(config.particleCulling.maxDistance);
+    config.occlusion.maxDistance = std::clamp(config.occlusion.maxDistance, 8, 256);
+    config.occlusion.visibleRecheckFrames = std::clamp(config.occlusion.visibleRecheckFrames, 1, 60);
+    config.occlusion.blockLookupBudget = std::clamp(config.occlusion.blockLookupBudget, 1000, 500000);
+    if (!std::isfinite(config.occlusion.actorMargin)) config.occlusion.actorMargin = 1.0;
+    config.occlusion.actorMargin = std::clamp(config.occlusion.actorMargin, 0.0, 8.0);
+}
+
+} // namespace sr

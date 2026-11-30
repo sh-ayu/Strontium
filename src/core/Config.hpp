@@ -1,0 +1,66 @@
+// Strontium - configuration model (no LeviLamina dependency).
+
+#pragma once
+
+#include <string>
+
+namespace sr {
+
+struct EntityCullingConfig {
+    bool enabled = true;
+    // Skip actors hidden behind opaque full blocks (ray tests against the client's own block data).
+    bool occlusion = true;
+    bool occludePlayers = true;
+    // Skip actors farther than the per-category distance. 0 disables the limit for that category.
+    bool distanceCulling = true;
+    int mobDistance = 128;
+    int itemDistance = 64;
+    int projectileDistance = 64;
+    int playerDistance = 0;
+};
+
+struct BlockEntityCullingConfig {
+    bool enabled = true;
+    bool occlusion = true;
+    // Off by default: Bedrock draws chests, signs and banners to the full render distance.
+    bool distanceCulling = false;
+    int maxDistance = 64;
+};
+
+struct ParticleCullingConfig {
+    bool enabled = true;
+    // Emitters farther than this are not drawn; they keep ticking so effects stay in sync.
+    int maxDistance = 96;
+};
+
+struct OcclusionConfig {
+    // Actors and block entities beyond this distance are not ray tested (they are drawn).
+    int maxDistance = 96;
+    // Visible targets are re-tested every N frames. Hidden ones are re-tested every frame.
+    int visibleRecheckFrames = 8;
+    // Upper bound on block lookups per frame. Targets past the budget are drawn.
+    int blockLookupBudget = 30000;
+    // Extra blocks added around an actor's hitbox, for models that extend past it.
+    double actorMargin = 1.0;
+};
+
+struct SystemConfig {
+    // Opts the game process out of Windows EcoQoS / power throttling.
+    bool disablePowerThrottling = true;
+};
+
+struct ConfigData {
+    int version = 1;
+    bool enabled = true;
+    bool showMessages = true;
+    EntityCullingConfig entityCulling;
+    BlockEntityCullingConfig blockEntityCulling;
+    ParticleCullingConfig particleCulling;
+    OcclusionConfig occlusion;
+    SystemConfig system;
+};
+
+// Clamps every field to a supported range.
+void sanitize(ConfigData& config);
+
+} // namespace sr

@@ -1,0 +1,8 @@
+{
+  "name": "Strontium",
+  "entry": "Strontium.dll",
+  "version": "0.1.0",
+  "type": "native",
+  "platform": "client",
+  "description": "Client-side rendering optimizations: entity, block entity and particle culling."
+}

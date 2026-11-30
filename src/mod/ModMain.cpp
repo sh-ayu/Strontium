@@ -1,0 +1,461 @@
+// Strontium - mod lifecycle, config hot reload, client commands, statistics and benchmark.
+
+#include "core/Bench.hpp"
+#include "core/Commands.hpp"
+#include "core/ConfigJson.hpp"
+#include "mod/Runtime.hpp"
+#include "mod/SystemTweaks.hpp"
+
+#include <ll/api/memory/Hook.h>
+#include <ll/api/mod/NativeMod.h>
+#include <ll/api/mod/RegisterHelper.h>
+#include <ll/api/service/TargetedBedrock.h>
+#include <mc/client/game/ClientInstance.h>
+#include <mc/client/game/MinecraftGame.h>
+#include <mc/client/gui/GuiData.h>
+#include <mc/client/player/LocalPlayer.h>
+#include <mc/network/LoopbackPacketSender.h>
+#include <mc/network/MinecraftPacketIds.h>
+#include <mc/network/packet/CommandRequestPacket.h>
+#include <mc/network/packet/TextPacket.h>
+#include <mc/world/actor/Actor.h>
+
+#include <condition_variable>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sr {
+
+Runtime& runtime() {
+    static Runtime instance;
+    return instance;
+}
+
+namespace {
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+
+void showMessage(std::string const& message) {
+    if (auto client = ll::service::getClientInstance()) {
+        client->getGuiData()->displayClientMessage("[Strontium] " + message, std::nullopt, false);
+    }
+}
+
+bool writeAtomically(std::filesystem::path const& path, std::string const& text) {
+    auto tmp = path;
+    tmp += ".tmp";
+    try {
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            out.exceptions(std::ios::failbit | std::ios::badbit);
+            out << text;
+        }
+        std::filesystem::rename(tmp, path);
+        return true;
+    } catch (...) {
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+}
+
+std::optional<std::string> readBounded(std::filesystem::path const& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return std::nullopt;
+    std::string contents(64 * 1024 + 1, '\0');
+    in.read(contents.data(), static_cast<std::streamsize>(contents.size()));
+    if (!in.eof() || in.bad()) return std::nullopt;
+    contents.resize(static_cast<std::size_t>(in.gcount()));
+    return contents;
+}
+
+std::string onOff(bool value) { return value ? "on" : "off"; }
+
+class Mod {
+public:
+    bool load();
+    bool enable();
+    bool disable();
+
+    void afterFrame();
+    bool handlePacket(Packet const& packet);
+    ll::io::Logger& logger() { return mSelf->getLogger(); }
+
+private:
+    bool reload(bool force);
+    void publishLocked();
+    void watch(std::stop_token stop);
+    void queueMessage(std::string message);
+    std::string statusText();
+    std::vector<std::string> statsText();
+
+    std::shared_ptr<ll::mod::NativeMod> mSelf;
+    std::filesystem::path mConfigPath;
+    std::optional<std::string> mLastConfigText;
+
+    std::mutex mMutex;
+    std::condition_variable_any mWorkerWake;
+    ConfigData mConfig;
+    std::optional<bool> mEnabledOverride;
+    std::vector<std::unique_ptr<Settings const>> mPublished; // kept alive until disable()
+    std::optional<bool> mPowerThrottlingDisabled;
+    bool mReloadRequested = false;
+    std::deque<std::string> mMessages;
+    std::jthread mWorker;
+    bool mRunning = false;
+
+    // Game thread only.
+    Bench mBench;
+    Clock::time_point mStatsWindowStart = Clock::now();
+    std::uint64_t mStatsWindowFrames = 0;
+    StatsSnapshot mLastStats; // guarded by mMutex
+    Actor const* mLastLocalPlayer = nullptr;
+};
+
+Mod mod;
+
+LL_TYPE_INSTANCE_HOOK(FrameHook, ll::memory::HookPriority::Normal, MinecraftGame, &MinecraftGame::$update, void) {
+    origin();
+    InFlight guard;
+    try {
+        mod.afterFrame();
+    } catch (std::exception const& error) {
+        mod.logger().error("Frame update failed: {}", error.what());
+    }
+}
+
+LL_TYPE_INSTANCE_HOOK(CommandHook, ll::memory::HookPriority::Normal, LoopbackPacketSender,
+                      &LoopbackPacketSender::$sendToServer, void, Packet& packet) {
+    {
+        InFlight guard;
+        try {
+            if (mod.handlePacket(packet)) return;
+        } catch (std::exception const& error) {
+            mod.logger().error("Command handling failed: {}", error.what());
+        }
+    }
+    origin(packet);
+}
+
+bool Mod::load() {
+    mSelf = ll::mod::NativeMod::current();
+    if (!mSelf) return false;
+    mConfigPath = mSelf->getConfigDir() / "config.json";
+    try {
+        std::filesystem::create_directories(mConfigPath.parent_path());
+        if (!std::filesystem::exists(mConfigPath)) {
+            if (!writeAtomically(mConfigPath, dumpConfig(ConfigData{}))) logger().warn("Unable to create config.json");
+        } else if (auto text = readBounded(mConfigPath)) {
+            // Older configs keep their values; keys added in newer versions get their defaults.
+            try {
+                if (auto updated = addMissingKeys(*text); !updated.empty()) {
+                    if (writeAtomically(mConfigPath, updated)) logger().info("Added new settings to config.json");
+                }
+            } catch (std::exception const& error) {
+                logger().warn("config.json is not valid JSON ({}). Defaults are used until it is fixed.", error.what());
+            }
+        }
+    } catch (std::exception const& error) {
+        logger().warn("Unable to prepare config.json: {}", error.what());
+    }
+    reload(true);
+    return true;
+}
+
+bool Mod::reload(bool force) {
+    auto text = readBounded(mConfigPath);
+    if (!text) {
+        if (force) logger().warn("config.json is unreadable or larger than 64 KiB. Using defaults.");
+        if (!force) return false;
+    }
+    if (!force && text == mLastConfigText) return true;
+    mLastConfigText = text;
+    ConfigData config;
+    if (text) {
+        try {
+            config = parseConfig(*text);
+        } catch (std::exception const& error) {
+            logger().warn("Unable to load config.json: {}", error.what());
+            if (!force) return false;
+            config = ConfigData{};
+        }
+    }
+    std::lock_guard lock(mMutex);
+    if (force || mConfig.enabled != config.enabled) mEnabledOverride.reset();
+    mConfig = config;
+    publishLocked();
+    requestCacheReset();
+    return true;
+}
+
+void Mod::publishLocked() {
+    auto settings = std::make_unique<Settings>();
+    settings->config = mConfig;
+    settings->active = mRunning && mEnabledOverride.value_or(mConfig.enabled);
+    runtime().settings.store(settings.get(), std::memory_order_release);
+    mPublished.push_back(std::move(settings));
+
+    bool const wantDisabled = mRunning && mConfig.system.disablePowerThrottling;
+    if (mPowerThrottlingDisabled != wantDisabled) {
+        if (setPowerThrottlingDisabled(wantDisabled)) mPowerThrottlingDisabled = wantDisabled;
+        else logger().warn("Unable to change the process power throttling state");
+    }
+}
+
+bool Mod::enable() {
+    {
+        std::lock_guard lock(mMutex);
+        mRunning = true;
+        publishLocked();
+    }
+    if (FrameHook::hook() != 0) {
+        logger().error("Could not hook MinecraftGame::update");
+        disable();
+        return false;
+    }
+    if (CommandHook::hook() != 0) {
+        logger().error("Could not hook the local command sender");
+        disable();
+        return false;
+    }
+    if (!installRenderHooks()) {
+        logger().error("Could not install the render hooks. Culling stays off.");
+        disable();
+        return false;
+    }
+    try {
+        mWorker = std::jthread([this](std::stop_token stop) { watch(stop); });
+    } catch (std::exception const& error) {
+        logger().error("Unable to start the config watcher: {}", error.what());
+    }
+    logger().info("Strontium enabled");
+    return true;
+}
+
+bool Mod::disable() {
+    mWorker.request_stop();
+    mWorkerWake.notify_all();
+    if (mWorker.joinable()) mWorker.join();
+    {
+        std::lock_guard lock(mMutex);
+        mRunning = false;
+        publishLocked();
+    }
+    uninstallRenderHooks();
+    bool const commands = CommandHook::unhook();
+    bool const frames = FrameHook::unhook();
+    runtime().bypass.store(false);
+
+    // Wait for hook bodies that were already running when the hooks were removed.
+    auto const deadline = Clock::now() + 2s;
+    while (runtime().inFlight.load(std::memory_order_acquire) > 0 && Clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    if (runtime().inFlight.load() == 0) {
+        std::lock_guard lock(mMutex);
+        runtime().settings.store(nullptr, std::memory_order_release);
+        mPublished.clear();
+    } else {
+        logger().warn("Render hooks still running at disable; keeping settings alive");
+    }
+    return commands && frames;
+}
+
+void Mod::watch(std::stop_token stop) {
+    while (!stop.stop_requested()) {
+        bool requested;
+        {
+            std::lock_guard lock(mMutex);
+            requested = std::exchange(mReloadRequested, false);
+        }
+        bool const ok = reload(requested);
+        if (requested) queueMessage(ok ? "Config reloaded." : "Config reload failed. See the log.");
+        std::unique_lock lock(mMutex);
+        mWorkerWake.wait_for(lock, stop, 500ms, [this] { return mReloadRequested; });
+    }
+}
+
+void Mod::queueMessage(std::string message) {
+    std::lock_guard lock(mMutex);
+    if (mMessages.size() < 16) mMessages.push_back(std::move(message));
+}
+
+void Mod::afterFrame() {
+    auto& rt = runtime();
+    rt.gameThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    auto const frame = rt.frame.fetch_add(1, std::memory_order_relaxed) + 1;
+
+    Actor const* local = nullptr;
+    Actor const* vehicle = nullptr;
+    if (auto client = ll::service::getClientInstance()) {
+        if (auto* player = client->getLocalPlayer()) {
+            local = player;
+            vehicle = player->getVehicle();
+        }
+    }
+    if (local != mLastLocalPlayer) {
+        mLastLocalPlayer = local;
+        requestCacheReset();
+    }
+    rt.localPlayer.store(local, std::memory_order_relaxed);
+    rt.localVehicle.store(vehicle, std::memory_order_relaxed);
+    onFrameEnd(frame);
+
+    auto const now = Clock::now();
+    ++mStatsWindowFrames;
+    if (now - mStatsWindowStart >= 1s) {
+        auto& c = rt.counters;
+        StatsSnapshot s;
+        s.frames = mStatsWindowFrames;
+        s.seconds = std::chrono::duration<double>(now - mStatsWindowStart).count();
+        s.actorsSeen = c.actorsSeen.take();
+        s.actorsDistance = c.actorsDistance.take();
+        s.actorsOccluded = c.actorsOccluded.take();
+        s.actorsOtherPass = c.actorsOtherPass.take();
+        s.blocksSeen = c.blocksSeen.take();
+        s.blocksDistance = c.blocksDistance.take();
+        s.blocksOccluded = c.blocksOccluded.take();
+        s.blocksOtherPass = c.blocksOtherPass.take();
+        s.blocksKeptForMetadata = c.blocksKeptForMetadata.take();
+        s.particlesSeen = c.particlesSeen.take();
+        s.particlesCulled = c.particlesCulled.take();
+        s.rayLookups = c.rayLookups.take();
+        s.budgetExhausted = c.budgetExhausted.take();
+        s.actorDrawNs = c.actorDrawNs.take();
+        s.actorDrawCount = c.actorDrawCount.take();
+        s.checkNs = c.checkNs.take();
+        mStatsWindowStart = now;
+        mStatsWindowFrames = 0;
+        std::lock_guard lock(mMutex);
+        mLastStats = s;
+    }
+
+    if (mBench.running()) {
+        auto const report = mBench.frame(now);
+        rt.bypass.store(mBench.bypass(), std::memory_order_relaxed);
+        if (report) {
+            logger().info("Benchmark: {}", *report);
+            queueMessage("Benchmark: " + *report);
+        }
+    }
+
+    std::deque<std::string> messages;
+    {
+        std::lock_guard lock(mMutex);
+        messages.swap(mMessages);
+    }
+    for (auto const& message : messages) showMessage(message);
+}
+
+std::string Mod::statusText() {
+    std::lock_guard lock(mMutex);
+    bool const active = mEnabledOverride.value_or(mConfig.enabled);
+    auto const& c = mConfig;
+    return fmt::format(
+        "{} | entities {} (occlusion {}, distance {}) | block entities {} (occlusion {}, distance {}) | "
+        "particles {} ({} blocks) | power throttling off: {}",
+        active ? "ON" : "OFF",
+        onOff(c.entityCulling.enabled),
+        onOff(c.entityCulling.occlusion),
+        onOff(c.entityCulling.distanceCulling),
+        onOff(c.blockEntityCulling.enabled),
+        onOff(c.blockEntityCulling.occlusion),
+        onOff(c.blockEntityCulling.distanceCulling),
+        onOff(c.particleCulling.enabled),
+        c.particleCulling.maxDistance,
+        onOff(c.system.disablePowerThrottling)
+    );
+}
+
+std::vector<std::string> Mod::statsText() {
+    StatsSnapshot s;
+    {
+        std::lock_guard lock(mMutex);
+        s = mLastStats;
+    }
+    if (s.frames == 0) return {"No statistics yet. Try again in a second."};
+    double const f = static_cast<double>(s.frames);
+    double const avgDrawUs = s.actorDrawCount ? s.actorDrawNs / 1000.0 / static_cast<double>(s.actorDrawCount) : 0;
+    double const culledActors = static_cast<double>(s.actorsDistance + s.actorsOccluded) / f;
+    return {
+        fmt::format("{:.0f} FPS over the last {:.1f} s{}", f / s.seconds, s.seconds,
+                    runtime().bypass.load() ? " (benchmark OFF phase)" : ""),
+        fmt::format("Entities/frame: {:.1f} drawn-checked, culled {:.1f} by distance + {:.1f} by occlusion, {:.1f} outside the world view",
+                    s.actorsSeen / f, s.actorsDistance / f, s.actorsOccluded / f, s.actorsOtherPass / f),
+        fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
+                    s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
+        fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
+        fmt::format("Cost {:.3f} ms/frame ({:.0f} block lookups, budget hit {}x) | entity draw {:.1f} us each, ~{:.2f} ms/frame saved",
+                    s.checkNs / 1e6 / f, s.rayLookups / f, s.budgetExhausted, avgDrawUs, avgDrawUs * culledActors / 1000.0),
+    };
+}
+
+bool Mod::handlePacket(Packet const& packet) {
+    ParsedCommand command;
+    switch (packet.getId()) {
+    case MinecraftPacketIds::CommandRequest:
+        command = parseCommand(static_cast<CommandRequestPacket const&>(packet).mCommand.get());
+        break;
+    case MinecraftPacketIds::Text:
+        command = std::visit([](auto const& body) { return parseCommand(body.mMessage.get()); },
+                             static_cast<TextPacket const&>(packet).mBody.get());
+        break;
+    default: return false;
+    }
+    if (command.kind == CommandKind::NotOurs) return false;
+
+    std::vector<std::string> lines;
+    switch (command.kind) {
+    case CommandKind::NotOurs: return false;
+    case CommandKind::Status: lines.push_back(statusText()); break;
+    case CommandKind::On:
+    case CommandKind::Off:
+    case CommandKind::Toggle: {
+        std::lock_guard lock(mMutex);
+        bool const current = mEnabledOverride.value_or(mConfig.enabled);
+        bool const next = command.kind == CommandKind::Toggle ? !current : command.kind == CommandKind::On;
+        mEnabledOverride = next;
+        publishLocked();
+        if (mConfig.showMessages) lines.push_back(next ? "Enabled." : "Disabled.");
+        break;
+    }
+    case CommandKind::Reload: {
+        std::lock_guard lock(mMutex);
+        mReloadRequested = true;
+        mWorkerWake.notify_all();
+        break;
+    }
+    case CommandKind::Stats: lines = statsText(); break;
+    case CommandKind::Bench:
+        mBench.start(Clock::now(), command.seconds);
+        runtime().bypass.store(true);
+        lines.push_back(fmt::format(
+            "Benchmark started: {0} s with Strontium bypassed, then {0} s active (2 s warm-up each). "
+            "Keep the camera still and use an uncapped frame rate.",
+            command.seconds
+        ));
+        break;
+    case CommandKind::BenchStop:
+        mBench.cancel();
+        runtime().bypass.store(false);
+        lines.push_back("Benchmark cancelled.");
+        break;
+    case CommandKind::Help:
+        lines.push_back("/stro [status | on | off | toggle | reload | stats | bench [5-60 | stop] | help]");
+        break;
+    case CommandKind::Invalid: lines.push_back(command.error); break;
+    }
+    for (auto const& line : lines) showMessage(line);
+    return true;
+}
+
+} // namespace
+} // namespace sr
+
+LL_REGISTER_MOD(sr::Mod, sr::mod)

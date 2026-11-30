@@ -1,0 +1,73 @@
+// Strontium - state shared between the render hooks and the mod lifecycle.
+
+#pragma once
+
+#include "core/Config.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <thread>
+
+class Actor;
+
+namespace sr {
+
+// Immutable once published. Replaced as a whole when the config or the master switch changes.
+struct Settings {
+    ConfigData config;
+    bool active = false; // master switch (config.enabled, overridden by /stro on|off)
+};
+
+struct Counter {
+    std::atomic<std::uint64_t> value{0};
+    void add(std::uint64_t n = 1) { value.fetch_add(n, std::memory_order_relaxed); }
+    std::uint64_t take() { return value.exchange(0, std::memory_order_relaxed); }
+};
+
+struct Counters {
+    Counter actorsSeen, actorsDistance, actorsOccluded, actorsOtherPass;
+    Counter blocksSeen, blocksDistance, blocksOccluded, blocksOtherPass, blocksKeptForMetadata;
+    Counter particlesSeen, particlesCulled;
+    Counter rayLookups, budgetExhausted;
+    Counter actorDrawNs, actorDrawCount, checkNs;
+};
+
+struct StatsSnapshot {
+    std::uint64_t frames = 0;
+    double seconds = 0;
+    std::uint64_t actorsSeen = 0, actorsDistance = 0, actorsOccluded = 0, actorsOtherPass = 0;
+    std::uint64_t blocksSeen = 0, blocksDistance = 0, blocksOccluded = 0, blocksOtherPass = 0, blocksKeptForMetadata = 0;
+    std::uint64_t particlesSeen = 0, particlesCulled = 0;
+    std::uint64_t rayLookups = 0, budgetExhausted = 0;
+    std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
+};
+
+struct Runtime {
+    std::atomic<Settings const*> settings{nullptr};
+    std::atomic<bool> bypass{false}; // set while the benchmark measures the OFF phase
+    std::atomic<std::uint64_t> frame{1};
+    std::atomic<std::thread::id> gameThread{};
+    std::atomic<Actor const*> localPlayer{nullptr};
+    std::atomic<Actor const*> localVehicle{nullptr};
+    std::atomic<int> inFlight{0};
+    Counters counters;
+};
+
+Runtime& runtime();
+
+// Render hook installation. Returns false (with everything rolled back) if any hook fails.
+bool installRenderHooks();
+void uninstallRenderHooks();
+// Called on the game thread once per frame, after the frame is done.
+void onFrameEnd(std::uint64_t frame);
+// Drops cached occlusion results (on level change or config reload).
+void requestCacheReset();
+
+struct InFlight {
+    InFlight() { runtime().inFlight.fetch_add(1, std::memory_order_acq_rel); }
+    ~InFlight() { runtime().inFlight.fetch_sub(1, std::memory_order_acq_rel); }
+    InFlight(InFlight const&) = delete;
+    InFlight& operator=(InFlight const&) = delete;
+};
+
+} // namespace sr

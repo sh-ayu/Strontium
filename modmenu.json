@@ -1,0 +1,232 @@
+{
+  "$schema": "https://raw.githubusercontent.com/AFAlimru/ModMenuBE/main/schema/modmenu.schema.json",
+  "authors": [
+    "sh-ayu"
+  ],
+  "license": "MIT",
+  "icon": "icon.png",
+  "badges": [
+    "client"
+  ],
+  "config": {
+    "files": [
+      {
+        "path": "config/config.json",
+        "hidden": [
+          "version"
+        ],
+        "listedOnly": true,
+        "restartRequired": false,
+        "sections": [
+          {
+            "title": {
+              "en_US": "General",
+              "ja_JP": "全般"
+            },
+            "options": [
+              {
+                "key": "enabled",
+                "label": {
+                  "en_US": "Enabled",
+                  "ja_JP": "有効"
+                }
+              },
+              {
+                "key": "showMessages",
+                "label": {
+                  "en_US": "Show chat messages",
+                  "ja_JP": "チャットに通知を表示"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Entities",
+              "ja_JP": "エンティティ"
+            },
+            "options": [
+              {
+                "key": "entityCulling.enabled",
+                "label": {
+                  "en_US": "Entity culling",
+                  "ja_JP": "エンティティのカリング"
+                }
+              },
+              {
+                "key": "entityCulling.occlusion",
+                "label": {
+                  "en_US": "Skip entities hidden behind blocks",
+                  "ja_JP": "ブロックの裏に隠れたエンティティを描画しない"
+                },
+                "description": {
+                  "en_US": "Visually lossless",
+                  "ja_JP": "見た目は変わりません"
+                }
+              },
+              {
+                "key": "entityCulling.occludePlayers",
+                "label": {
+                  "en_US": "Include players",
+                  "ja_JP": "プレイヤーも対象にする"
+                }
+              },
+              {
+                "key": "entityCulling.distanceCulling",
+                "label": {
+                  "en_US": "Distance limits",
+                  "ja_JP": "距離による制限"
+                }
+              },
+              {
+                "key": "entityCulling.mobDistance",
+                "label": {
+                  "en_US": "Mob distance (0 = no limit)",
+                  "ja_JP": "Mobの描画距離（0で無制限）"
+                }
+              },
+              {
+                "key": "entityCulling.itemDistance",
+                "label": {
+                  "en_US": "Item / XP orb distance",
+                  "ja_JP": "アイテム・経験値オーブの描画距離"
+                }
+              },
+              {
+                "key": "entityCulling.projectileDistance",
+                "label": {
+                  "en_US": "Projectile distance",
+                  "ja_JP": "飛び道具の描画距離"
+                }
+              },
+              {
+                "key": "entityCulling.playerDistance",
+                "label": {
+                  "en_US": "Player distance (0 = no limit)",
+                  "ja_JP": "プレイヤーの描画距離（0で無制限）"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Block entities",
+              "ja_JP": "ブロックエンティティ"
+            },
+            "options": [
+              {
+                "key": "blockEntityCulling.enabled",
+                "label": {
+                  "en_US": "Block entity culling",
+                  "ja_JP": "ブロックエンティティのカリング"
+                },
+                "description": {
+                  "en_US": "Chests, signs, banners, etc.",
+                  "ja_JP": "チェスト・看板・旗など"
+                }
+              },
+              {
+                "key": "blockEntityCulling.occlusion",
+                "label": {
+                  "en_US": "Skip ones hidden behind blocks",
+                  "ja_JP": "ブロックの裏に隠れたものを描画しない"
+                }
+              },
+              {
+                "key": "blockEntityCulling.distanceCulling",
+                "label": {
+                  "en_US": "Distance limit",
+                  "ja_JP": "距離による制限"
+                }
+              },
+              {
+                "key": "blockEntityCulling.maxDistance",
+                "label": {
+                  "en_US": "Maximum distance",
+                  "ja_JP": "描画距離"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Particles",
+              "ja_JP": "パーティクル"
+            },
+            "options": [
+              {
+                "key": "particleCulling.enabled",
+                "label": {
+                  "en_US": "Particle distance culling",
+                  "ja_JP": "パーティクルの距離カリング"
+                }
+              },
+              {
+                "key": "particleCulling.maxDistance",
+                "label": {
+                  "en_US": "Maximum distance (0 = no limit)",
+                  "ja_JP": "描画距離（0で無制限）"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Occlusion (advanced)",
+              "ja_JP": "遮蔽判定（上級者向け）"
+            },
+            "options": [
+              {
+                "key": "occlusion.maxDistance",
+                "label": {
+                  "en_US": "Maximum test distance",
+                  "ja_JP": "判定する最大距離"
+                }
+              },
+              {
+                "key": "occlusion.visibleRecheckFrames",
+                "label": {
+                  "en_US": "Recheck visible targets every N frames",
+                  "ja_JP": "見えている対象を再判定する間隔（フレーム）"
+                }
+              },
+              {
+                "key": "occlusion.blockLookupBudget",
+                "label": {
+                  "en_US": "Block lookups per frame",
+                  "ja_JP": "1フレームあたりのブロック参照上限"
+                }
+              },
+              {
+                "key": "occlusion.actorMargin",
+                "label": {
+                  "en_US": "Margin around entity hitboxes",
+                  "ja_JP": "エンティティ当たり判定の余白"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "System",
+              "ja_JP": "システム"
+            },
+            "options": [
+              {
+                "key": "system.disablePowerThrottling",
+                "label": {
+                  "en_US": "Disable Windows power throttling",
+                  "ja_JP": "Windowsの電力スロットリングを無効化"
+                },
+                "description": {
+                  "en_US": "EcoQoS can slow the game down",
+                  "ja_JP": "EcoQoSによる減速を防ぎます"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
