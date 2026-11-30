@@ -173,6 +173,15 @@ void testCache() {
     CHECK(calls == 3);
     CHECK(cache.visible(2, 15, 4, [&] { return ++calls, Visibility::Unknown; }));
     CHECK(cache.visible(2, 16, 4, hidden) == false); // unknown is re-tested next frame
+    {
+        int unknownCalls = 0;
+        auto unknown = [&] { return ++unknownCalls, Visibility::Unknown; };
+        CHECK(cache.visible(3, 20, 4, unknown));
+        CHECK(cache.visible(3, 20, 4, unknown)); // same frame: not retried
+        CHECK(unknownCalls == 1);
+        CHECK(cache.visible(3, 21, 4, unknown)); // next frame: retried
+        CHECK(unknownCalls == 2);
+    }
     cache.prune(1000, 100);
     CHECK(cache.size() == 0);
 }
@@ -235,6 +244,7 @@ void testConfig() {
     CHECK(reparsed.entityCulling.itemDistance == 64);
     CHECK(filled.find("particleCulling") != std::string::npos);
     CHECK(addMissingKeys(dumpConfig(ConfigData{})).empty());
+    CHECK(throws([] { addMissingKeys(R"({"enabled": "yes"})"); })); // invalid files are not rewritten
     CHECK(parseConfig(dumpConfig(ConfigData{})).occlusion.blockLookupBudget == 30000);
 }
 

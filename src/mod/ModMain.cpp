@@ -116,6 +116,8 @@ private:
     // Game thread only.
     Bench mBench;
     Settings const* mBenchSettings = nullptr; // settings in effect when the benchmark started
+    std::optional<int> mBenchStartRequest;   // seconds; guarded by mMutex
+    bool mBenchStopRequest = false;          // guarded by mMutex
     Clock::time_point mStatsWindowStart = Clock::now();
     std::uint64_t mStatsWindowFrames = 0;
     StatsSnapshot mLastStats; // guarded by mMutex
@@ -254,16 +256,21 @@ bool Mod::disable() {
     }
     mBench.cancel();
     runtime().bypass.store(false);
+    // Culling is already off, so hook bodies only pass through to the original. Let the ones in
+    // progress finish while the hooks (and their trampolines) are still installed, then remove
+    // the hooks and wait once more for anything that slipped in between.
+    auto drain = [](std::chrono::milliseconds limit) {
+        auto const deadline = Clock::now() + limit;
+        while (runtime().inFlight.load(std::memory_order_acquire) > 0 && Clock::now() < deadline) {
+            std::this_thread::sleep_for(1ms);
+        }
+        return runtime().inFlight.load(std::memory_order_acquire) == 0;
+    };
+    drain(500ms);
     bool const renders = uninstallRenderHooks();
     bool const commands = CommandHook::unhook();
     bool const frames = FrameHook::unhook();
-
-    // Wait for hook bodies that were already running when the hooks were removed.
-    auto const deadline = Clock::now() + 2s;
-    while (runtime().inFlight.load(std::memory_order_acquire) > 0 && Clock::now() < deadline) {
-        std::this_thread::sleep_for(1ms);
-    }
-    bool const drained = runtime().inFlight.load(std::memory_order_acquire) == 0;
+    bool const drained = drain(500ms);
     if (drained) {
         std::lock_guard lock(mMutex);
         runtime().settings.store(nullptr, std::memory_order_release);
@@ -353,6 +360,29 @@ void Mod::afterFrame() {
         mLastStats = s;
     }
 
+    {
+        std::optional<int> start;
+        bool stop;
+        {
+            std::lock_guard lock(mMutex);
+            start = std::exchange(mBenchStartRequest, std::nullopt);
+            stop = std::exchange(mBenchStopRequest, false);
+        }
+        if (stop) {
+            mBench.cancel();
+            rt.bypass.store(false, std::memory_order_relaxed);
+        }
+        if (start) {
+            auto const* settings = rt.settings.load(std::memory_order_acquire);
+            if (settings && settings->active) {
+                mBenchSettings = settings;
+                mBench.start(now, *start);
+                rt.bypass.store(true, std::memory_order_relaxed);
+            } else {
+                queueMessage("Strontium is off. Run /stro on before the benchmark.");
+            }
+        }
+    }
     if (mBench.running() && rt.settings.load(std::memory_order_acquire) != mBenchSettings) {
         mBench.cancel();
         rt.bypass.store(false, std::memory_order_relaxed);
@@ -481,9 +511,10 @@ bool Mod::handlePacket(Packet const& packet) {
             lines.push_back("Strontium is off. Run /stro on before the benchmark.");
             break;
         }
-        mBenchSettings = settings;
-        mBench.start(Clock::now(), command.seconds);
-        runtime().bypass.store(true);
+        {
+            std::lock_guard lock(mMutex);
+            mBenchStartRequest = command.seconds;
+        }
         lines.push_back(fmt::format(
             "Benchmark started: {0} s with Strontium bypassed, then {0} s active (2 s warm-up each). "
             "Keep the camera still and use an uncapped frame rate.",
@@ -492,8 +523,11 @@ bool Mod::handlePacket(Packet const& packet) {
         break;
     }
     case CommandKind::BenchStop:
-        mBench.cancel();
-        runtime().bypass.store(false);
+        {
+            std::lock_guard lock(mMutex);
+            mBenchStopRequest = true;
+            mBenchStartRequest.reset();
+        }
         lines.push_back("Benchmark cancelled.");
         break;
     case CommandKind::Help:

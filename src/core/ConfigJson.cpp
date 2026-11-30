@@ -74,6 +74,7 @@ std::string dumpConfig(ConfigData const& config) { return Json(config).dump(4) +
 std::string addMissingKeys(std::string_view text) {
     auto edited = Json::parse(text);
     if (!edited.is_object()) return {};
+    requireTypes(edited, Json(ConfigData{}), "config"); // leave invalid files untouched
     if (!fillMissing(edited, Json(ConfigData{}))) return {};
     return edited.dump(4) + "\n";
 }

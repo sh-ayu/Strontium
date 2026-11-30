@@ -97,6 +97,11 @@ Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, in
         eye.z >= box.min.z && eye.z <= box.max.z) {
         return Visibility::Visible;
     }
+    // Cell coordinates are ints; anything near that range (broken positions) is simply drawn.
+    constexpr double limit = 1e9;
+    for (double v : {eye.x, eye.y, eye.z, box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z}) {
+        if (!(std::abs(v) < limit)) return Visibility::Visible;
+    }
     constexpr double inset = 0.05;
     constexpr double spacing = 0.9;
     double const lo[3] = {box.min.x + inset, box.min.y + inset, box.min.z + inset};

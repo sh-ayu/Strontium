@@ -59,6 +59,7 @@ public:
     struct Entry {
         std::uint64_t checkedFrame = 0;
         std::uint64_t seenFrame = 0;
+        std::uint64_t unknownFrame = 0; // frame of the last out-of-budget test
         bool hidden = false;
         bool valid = false;
     };
@@ -71,7 +72,7 @@ public:
         // A target drawn twice in one frame (opaque and alpha passes) is tested once.
         bool const due = !entry.valid || (entry.hidden && entry.checkedFrame != frame) ||
                          frame - entry.checkedFrame >= static_cast<std::uint64_t>(recheckFrames);
-        if (!due) return !entry.hidden;
+        if (!due || entry.unknownFrame == frame) return !entry.hidden;
         switch (test()) {
         case Visibility::Visible:
             entry.hidden = false;
@@ -87,6 +88,7 @@ public:
             // Out of budget: draw it and try again next frame.
             entry.hidden = false;
             entry.valid = false;
+            entry.unknownFrame = frame;
             break;
         }
         return !entry.hidden;
