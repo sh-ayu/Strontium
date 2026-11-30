@@ -153,3 +153,10 @@
 - メインスレッドの内訳（%はメインスレッド時間に対する割合）: `GameRenderer::renderCurrentFrame` 71% のうち、`LevelRendererCamera::$render` 31%（ここで 0x53e0df0 = エンティティ描画ループ 29%、0x6eba910 = エンティティ 1 体の描画準備 28%。65 KB の内部関数で、`RenderParams::init`、Molang 変数、`getInterpolatedPosition`、`DataDrivenModel::setupAttachableNoChecks`/`renderAttachableNoChecks` を呼ぶ。その奥の 0x6179500 9.5 KB はアニメーション・Molang 評価とみられる）、UI 描画（`UIScene::$render`）18%、`RenderGraph::preRenderUpdate` 16%、`MinecraftGame::endFrame` 14%。
 - 解釈: 地形描画は描画スレッド（2.2 ms）と GPU 側にあり、FPS を決めていない。チャンクのメッシュ生成は Streaming Pool で並列に処理され、FPS を決めていない。メインスレッドで最大の単独項目はエンティティ 1 体ごとの描画準備（約 20 µs/体）。ShadowOnly にしてもこの準備は走るため、これまでのカリングでは FPS が伸びなかったとみられる。
 - 次の候補: 内部関数 0x6eba910（または呼び出し元 0x53e0df0 内の呼び出し）を、遮蔽中かつ影なしの対象だけ飛ばす。シグネチャスキャン＋版ガード＋起動時検証が必要。効果は Mob が多い場面で最大 1 ms 前後（約 15%）、Mob が少ない場面ではほぼゼロ。
+
+## 2026-12-01 深夜: エンティティ描画の内部構造（逆アセンブル）
+
+- 外していた 28 個の Mod は元に戻した（mods 31 個）。描画設定は `options.txt` で `graphics_mode:1`（ファンシー、Vibrant Visuals ではない）。このため ShadowOnly の要素は描画結果に寄与しないとみられる。
+- 0x53e0df0（エンティティ描画ループ）: 描画キューのキー（Actor*、+0x1d8〜+0x1e0）と値（ShadowContext、+0x1f0〜）を並べて走査し、各 Actor について +0x320 の状態バイトを確認したうえで、`ActorRenderDispatcher::getRenderer` で描画器を調べる。データ駆動のものは 16 バイトの {Actor*, ShadowContext} をローカル配列に積む。旧来の描画器のものは `ActorRenderDispatcher::render` を個別に呼ぶ。最後に 0x6eba910 を **1 回だけ** `(rbp+0x30, rbp+0xd0)` で呼び、戻り値（処理数とみられる）を全体のカウンタに足す。
+- 0x6eba910（65 KB、データ駆動 V2 の一括処理）: 第 1 引数の +0x18〜+0x20 にある 24 バイト要素の配列を処理する。ShadowContext を 3/2/1 で分岐する箇所（0x146ec6143、0x146ec64a1）は関数のおよそ 7 割の位置にあり、アニメーションや Molang の評価などの準備は分岐より前に全要素に対して行われるとみられる。ShadowOnly にしても FPS が伸びなかった理由と合う。
+- 次の手（実装前の検証が必要）: 0x6eba910 の入口で、第 1 引数の配列から「遮蔽中かつ影なし」の要素を除いてから元の関数を呼ぶ（描画キュー自体は変えないので、前回の −27% の原因とみられる状態の作り直しを避けられる可能性がある）。前提として 24 バイト要素のレイアウト（どこが Actor* か）を確定する。フックはシグネチャ（先頭バイト列）一致＋ゲーム版の確認＋起動時検証、合わなければ無効化する。
