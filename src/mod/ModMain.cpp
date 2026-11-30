@@ -5,6 +5,7 @@
 #include "core/ConfigJson.hpp"
 #include "mod/Runtime.hpp"
 #include "mod/SystemTweaks.hpp"
+#include "mod/UiListenerProfile.hpp"
 
 #include <ll/api/memory/Hook.h>
 #include <ll/api/mod/NativeMod.h>
@@ -124,6 +125,8 @@ private:
     Actor const* mLastLocalPlayer = nullptr;
     bool mQueueProblemLogged = false;
     std::optional<Clock::time_point> mStatsDueAt; // guarded by mMutex
+    bool mUiProfileRequest = false;                // guarded by mMutex
+    std::optional<Clock::time_point> mUiProfileStartAt, mUiProfileEndAt; // game thread only
 };
 
 Mod mod;
@@ -262,6 +265,9 @@ bool Mod::disable() {
     }
     mBench.cancel();
     runtime().bypass.store(false);
+    if (uiProfileRunning()) stopUiProfile(); // puts the original UI listeners back
+    mUiProfileStartAt.reset();
+    mUiProfileEndAt.reset();
     // Culling is already off, so hook bodies only pass through to the original. Let the ones in
     // progress finish while the hooks (and their trampolines) are still installed, then remove
     // the hooks and wait once more for anything that slipped in between.
@@ -413,6 +419,30 @@ void Mod::afterFrame() {
         }
     }
 
+    // UI listener profile: starts 2 s after the command (chat closed), runs 5 s.
+    {
+        bool request;
+        {
+            std::lock_guard lock(mMutex);
+            request = std::exchange(mUiProfileRequest, false);
+        }
+        if (request && !uiProfileRunning() && !mUiProfileStartAt) mUiProfileStartAt = now + 2s;
+        if (mUiProfileStartAt && now >= *mUiProfileStartAt) {
+            mUiProfileStartAt.reset();
+            std::size_t const wrapped = startUiProfile();
+            logger().info("UI listener profile started ({} listeners)", wrapped);
+            if (wrapped == 0) queueMessage("No UI render listeners were found.");
+            else mUiProfileEndAt = now + 5s;
+        }
+        if (mUiProfileEndAt && now >= *mUiProfileEndAt) {
+            mUiProfileEndAt.reset();
+            for (auto& line : stopUiProfile()) {
+                logger().info("{}", line);
+                queueMessage(std::move(line));
+            }
+        }
+    }
+
     bool statsDue = false;
     {
         std::lock_guard lock(mMutex);
@@ -554,6 +584,12 @@ bool Mod::handlePacket(Packet const& packet) {
         lines.push_back("Close the chat. Statistics for normal play follow in 3 s.");
         break;
     }
+    case CommandKind::UiProfile: {
+        std::lock_guard lock(mMutex);
+        mUiProfileRequest = true;
+        lines.push_back("Close the chat. UI listener timing starts in 2 s and reports after 5 s.");
+        break;
+    }
     case CommandKind::Bench: {
         auto const* settings = runtime().settings.load(std::memory_order_acquire);
         if (!settings || !settings->active) {
@@ -580,7 +616,7 @@ bool Mod::handlePacket(Packet const& packet) {
         lines.push_back("Benchmark cancelled.");
         break;
     case CommandKind::Help:
-        lines.push_back("/stro [status | on | off | toggle | reload | stats | bench [5-60 | stop] | help]");
+        lines.push_back("/stro [status | on | off | toggle | reload | stats | uiprofile | bench [5-60 | stop] | help]");
         break;
     case CommandKind::Invalid: lines.push_back(command.error); break;
     }

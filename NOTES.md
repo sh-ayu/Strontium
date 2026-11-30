@@ -94,3 +94,9 @@
 - 追加の計測: UI の関数（ScreenView::render、TextComponent::$render、SpriteComponent::render、InventoryItemRenderer::$render、HudCursorRenderer::$render）を最外側（Highest）と最内側（Lowest）の 2 重フックで計測し、他 Mod のフックが上乗せしている時間を出す。DLL SHA-256 `C1A45A83F18314BF5979DFD684E3A281CD3C368ACFFD28E93226D33EFBDECF0B`。ゲーム起動中のため未配置。
 - `removeFromQueue: true` のベンチ（MotionBlur なし）: OFF 48.3 → ON 35.4 FPS（−26.7%）。キューから外すと、ゲーム側が毎フレーム描画データを作り直すとみられ、かえって大幅に遅くなる。機能ごと削除し、インスタンスの設定は false に戻した（残ったキーは無視される）。ShadowOnly 方式のみ残す。
 - 配置: UI 計測入り・removeFromQueue 削除版。テスト 108 件成功、ビルド成功（警告なし）。SHA-256 `80E0B45C67134E71758AF2625CF8CC28DE15467245C132A9AF32476AAAFFCBD1` で一致。差し替え前の 97F303D4… は `mod-backups\Strontium-20261201-003158`。
+
+## 2026-12-01 実機 6 回目（DLL 80E0B45C…、MotionBlur なし）
+
+- 58 FPS、17.19 ms。UI 画面 8.52 ms のうち `ScreenView::render` のバニラ本体は 0.52 ms、他 Mod 分が 8.00 ms。TextComponent / SpriteComponent / InventoryItemRenderer / HudCursorRenderer はどれも 0.05 ms 未満。
+- LeviLamina の `BeforeUIRenderEvent` / `AfterUIRenderEvent` は `ScreenView::render` から発行される。インスタンスで購読している Mod: CameraOverhaul, ChatHeads, CombatFeed, HitDisplay, HotbarKeyLabels, ImmersiveHotbar, JavaChat, LightweightHud, LootBeams, MercuryUI, Neat, PearlTrajectory, RadialCommandMod, SoundRadar（DLL の文字列で確認）。
+- 対応: `/stro uiprofile` を追加。2 秒後から 5 秒間、UI 描画イベントの各リスナーを計時用ラッパーに差し替え（ラッパーを追加してから元を外し、戻すときは元を追加してからラッパーを外す。元のリスナー ID は変わらないので順序も戻る）、Mod 名・イベント・優先度ごとの ms/frame を上位 10 件表示しログにも残す。Strontium 無効化時は元に戻す。テスト 109 件成功、DLL SHA-256 `DECF7592D3384061C0C27AE17E548EDD8C972420EE92057BA4197F857AEBFD30`。ゲーム起動中のため未配置。
