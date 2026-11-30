@@ -7,7 +7,7 @@
 
 namespace sr {
 
-enum class CommandKind { NotOurs, Status, On, Off, Toggle, Reload, Stats, UiProfile, Sample, Bench, BenchStop, Help, Invalid };
+enum class CommandKind { NotOurs, Status, On, Off, Toggle, Reload, Stats, UiProfile, Sample, Symbols, Bench, BenchStop, Help, Invalid };
 
 struct ParsedCommand {
     CommandKind kind = CommandKind::NotOurs;

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <thread>
@@ -206,7 +207,18 @@ using FreeFn = void (*)(char const* const*);
 
 class Symbolizer {
 public:
-    explicit Symbolizer(std::vector<Module> const& modules) : mModules(modules) {
+    Symbolizer(std::vector<Module> const& modules, std::filesystem::path const& mapPath) : mModules(modules) {
+        // "rva mangled-name" lines written by /stro symbols.
+        std::ifstream in(mapPath, std::ios::binary);
+        std::string line;
+        while (std::getline(in, line)) {
+            auto const space = line.find(' ');
+            if (space == std::string::npos) continue;
+            std::uintptr_t rva = std::strtoull(line.substr(0, space).c_str(), nullptr, 16);
+            std::string symbol = line.substr(space + 1);
+            if (!symbol.empty() && symbol.back() == '\r') symbol.pop_back();
+            mMap.try_emplace(rva, std::move(symbol));
+        }
         if (HMODULE pl = GetModuleHandleW(L"PreLoader.dll")) {
             mLookup = reinterpret_cast<LookupFn>(GetProcAddress(pl, "pl_lookup_symbol_disp"));
             mFree = reinterpret_cast<FreeFn>(GetProcAddress(pl, "pl_free_lookup_result"));
@@ -238,6 +250,9 @@ private:
                 WideCharToMultiByte(CP_UTF8, 0, m->name.c_str(), -1, moduleName.data(), size, nullptr, nullptr);
             }
         }
+        if (m && m->base == mExe) {
+            if (auto it = mMap.find(start - mExe); it != mMap.end()) return readable(it->second);
+        }
         if (m && m->base == mExe && mLookup) {
             std::size_t n = 0;
             unsigned int displacement = 0;
@@ -258,6 +273,14 @@ private:
         return moduleName + "+0x" + toHex(m ? start - m->base : start);
     }
 
+    static std::string readable(std::string const& symbol) {
+        char out[1024];
+        DWORD const flags = UNDNAME_NO_MS_KEYWORDS | UNDNAME_NO_ACCESS_SPECIFIERS | UNDNAME_NO_FUNCTION_RETURNS |
+                            UNDNAME_NO_ALLOCATION_MODEL | UNDNAME_NO_MEMBER_TYPE | UNDNAME_NO_THROW_SIGNATURES;
+        if (UnDecorateSymbolName(symbol.c_str(), out, sizeof out, flags)) return out;
+        return symbol;
+    }
+
     static std::string toHex(std::uintptr_t v) {
         char buffer[32];
         std::snprintf(buffer, sizeof buffer, "%llx", static_cast<unsigned long long>(v));
@@ -269,6 +292,7 @@ private:
     FreeFn mFree = nullptr;
     std::uintptr_t mExe = 0;
     std::unordered_map<std::uintptr_t, std::string> mNames;
+    std::unordered_map<std::uintptr_t, std::string> mMap;
 };
 
 } // namespace
@@ -344,7 +368,7 @@ ProfileResult runSamplingProfile(double seconds, std::filesystem::path const& ou
     }
 
     // 3. Aggregate per thread: exclusive (leaf) and inclusive (anywhere on the stack).
-    Symbolizer symbols(modules);
+    Symbolizer symbols(modules, outputDir.parent_path() / "symbols" / "map.txt");
     struct Counts {
         std::unordered_map<std::uintptr_t, std::uint64_t> exclusive, inclusive;
     };

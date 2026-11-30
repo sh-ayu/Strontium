@@ -6,6 +6,7 @@
 #include "mod/Runtime.hpp"
 #include "mod/SystemTweaks.hpp"
 #include "mod/SamplingProfiler.hpp"
+#include "mod/SymbolMap.hpp"
 #include "mod/UiListenerProfile.hpp"
 
 #include <ll/api/memory/Hook.h>
@@ -624,6 +625,31 @@ bool Mod::handlePacket(Packet const& packet) {
         });
         lines.push_back(fmt::format("Close the chat. Sampling starts in 2 s and runs {} s (the game may stutter slightly).",
                                     command.seconds));
+        break;
+    }
+    case CommandKind::Symbols: {
+        if (mSamplerBusy.exchange(true)) {
+            lines.push_back("A sampling or symbol run is already in progress.");
+            break;
+        }
+        if (mSampler.joinable()) mSampler.join();
+        auto const dir = mSelf->getModDir() / "symbols";
+        mSampler = std::jthread([this, dir](std::stop_token) {
+            try {
+                auto const result = buildSymbolMap(dir / "names.txt", dir / "map.txt");
+                if (!result.error.empty()) {
+                    logger().warn("Symbol map: {}", result.error);
+                    queueMessage("Symbol map failed: " + result.error);
+                } else {
+                    logger().info("Symbol map: {} of {} names resolved", result.resolved, result.names);
+                    queueMessage(fmt::format("Symbol map: {} of {} names resolved.", result.resolved, result.names));
+                }
+            } catch (std::exception const& error) {
+                logger().error("Symbol map failed: {}", error.what());
+            }
+            mSamplerBusy.store(false);
+        });
+        lines.push_back("Building the symbol map...");
         break;
     }
     case CommandKind::UiProfile: {

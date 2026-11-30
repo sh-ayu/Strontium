@@ -68,6 +68,7 @@ ParsedCommand parseCommand(std::string_view text) {
     if (arg == "reload") return {CommandKind::Reload};
     if (arg == "stats") return {CommandKind::Stats};
     if (arg == "uiprofile") return {CommandKind::UiProfile};
+    if (arg == "symbols") return {CommandKind::Symbols};
     if (arg == "help" || arg == "?") return {CommandKind::Help};
     return {CommandKind::Invalid, "Unknown subcommand '" + arg + "'. Try /stro help"};
 }
