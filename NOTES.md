@@ -99,4 +99,4 @@
 
 - 58 FPS、17.19 ms。UI 画面 8.52 ms のうち `ScreenView::render` のバニラ本体は 0.52 ms、他 Mod 分が 8.00 ms。TextComponent / SpriteComponent / InventoryItemRenderer / HudCursorRenderer はどれも 0.05 ms 未満。
 - LeviLamina の `BeforeUIRenderEvent` / `AfterUIRenderEvent` は `ScreenView::render` から発行される。インスタンスで購読している Mod: CameraOverhaul, ChatHeads, CombatFeed, HitDisplay, HotbarKeyLabels, ImmersiveHotbar, JavaChat, LightweightHud, LootBeams, MercuryUI, Neat, PearlTrajectory, RadialCommandMod, SoundRadar（DLL の文字列で確認）。
-- 対応: `/stro uiprofile` を追加。2 秒後から 5 秒間、UI 描画イベントの各リスナーを計時用ラッパーに差し替え（ラッパーを追加してから元を外し、戻すときは元を追加してからラッパーを外す。元のリスナー ID は変わらないので順序も戻る）、Mod 名・イベント・優先度ごとの ms/frame を上位 10 件表示しログにも残す。Strontium 無効化時は元に戻す。テスト 109 件成功、DLL SHA-256 `DECF7592D3384061C0C27AE17E548EDD8C972420EE92057BA4197F857AEBFD30`。ゲーム起動中のため未配置。
+- 対応: `/stro uiprofile` を追加。2 秒後から 5 秒間、UI 描画イベントの各リスナーを計時用ラッパーに差し替え（ラッパーを追加してから元を外し、戻すときは元を追加してからラッパーを外す。元のリスナー ID は変わらないので順序も戻る）、Mod 名・イベント・優先度ごとの ms/frame を上位 10 件表示しログにも残す。Strontium 無効化時は元に戻す。テスト 109 件成功、DLL SHA-256 `DECF7592D3384061C0C27AE17E548EDD8C972420EE92057BA4197F857AEBFD30`。2026-12-01 00:44 に配置（SHA-256 一致、差し替え前の 80E0B45C… は `mod-backups\Strontium-20261201-004436`）。
