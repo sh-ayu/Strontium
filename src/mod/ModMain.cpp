@@ -370,6 +370,7 @@ void Mod::afterFrame() {
         s.uiRenderNs = c.uiRenderNs.take();
         s.endFrameNs = c.endFrameNs.take();
         s.queueRemoved = c.queueRemoved.take();
+        s.ui = takeUiProbes();
         mStatsWindowStart = now;
         mStatsWindowFrames = 0;
         std::lock_guard lock(mMutex);
@@ -479,7 +480,7 @@ std::vector<std::string> Mod::statsText() {
     }
     double const f = static_cast<double>(s.frames);
     double const avgDrawUs = s.actorDrawCount ? s.actorDrawNs / 1000.0 / static_cast<double>(s.actorDrawCount) : 0;
-    return {
+    std::vector<std::string> lines{
         fmt::format("{:.0f} FPS over the last {:.1f} s{}", f / s.seconds, s.seconds,
                     runtime().bypass.load() ? " (benchmark OFF phase)" : ""),
         fmt::format("Entities/frame: {:.1f} drawn-checked, culled {:.1f} by distance + {:.1f} by occlusion, {:.1f} outside the world view",
@@ -499,6 +500,16 @@ std::vector<std::string> Mod::statsText() {
                     s.clientUpdateNs / 1e6 / f, s.renderFrameNs / 1e6 / f, s.uiRenderNs / 1e6 / f, s.endFrameNs / 1e6 / f),
         actorsLine,
     };
+    // Per-function UI timing: "all" includes other mods' hooks on that function, "game" is the
+    // game's own code. Only functions that were called are listed.
+    for (std::size_t i = 0; i < kUiProbeCount; ++i) {
+        auto const& u = s.ui[i];
+        if (u.calls == 0) continue;
+        double const all = u.outerNs / 1e6 / f, game = u.innerNs / 1e6 / f;
+        lines.push_back(fmt::format("UI {}: {:.2f} ms/frame (game {:.2f}, other mods {:.2f}), {:.0f} calls/frame",
+                                    kUiProbeNames[i], all, game, std::max(0.0, all - game), u.calls / f));
+    }
+    return lines;
 }
 
 bool Mod::handlePacket(Packet const& packet) {

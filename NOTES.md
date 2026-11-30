@@ -83,3 +83,12 @@
 - 計測専用フックを追加（`ProfileHooks.cpp`、優先度 Highest、失敗しても無視）: `ClientInstance::$update`（ゲームロジック）、`GameRenderer::renderCurrentFrame`（描画全体）、`ScreenView::render`（UI 画面）、`MinecraftGame::endFrame`。`/stro stats` に「Inside: …」の行を追加。
 - `entityCulling.removeFromQueue`（既定 false）: 省く対象を ShadowOnly にする代わりに、キーと値のベクタを同時に詰めてキューから外す。影も消えるが処理は減る。キューが毎フレーム作り直されること（持ち越し 0）を実機で確認済みなので、外した要素が戻らなくなることはない。ModMenuBE に項目追加。
 - テスト 108 件成功、DLL ビルド成功（警告なし）。SHA-256 `97F303D4DE1F0366EF0A98FEFD00F90AAFD42E1D92185501E3C3D664DDD333BF`。2026-12-01 00:22 に配置（SHA-256 一致、差し替え前の EA658772… は `mod-backups\Strontium-20261201-002253`）。`removeFromQueue` は次回起動時に config.json へ自動追記される。
+
+## 2026-12-01 実機 5 回目（DLL 97F303D4…）
+
+- MotionBlur あり: 46 FPS、21.60 ms = 更新 21.48（ワールド描画 3.38、キュー 0.11）、内訳はゲームロジック 1.31、描画全体 15.54（UI 画面 10.15）、フレーム終了処理 3.86。
+- MotionBlur なし: 55 FPS、18.29 ms、ゲームロジック 0.94、描画全体 13.33（UI 画面 8.73）、フレーム終了処理 3.27。
+- ベンチ（MotionBlur なし、ShadowOnly）: OFF 55.1 → ON 53.1 FPS（−3.6%、誤差の範囲）。遮蔽で省略 41.7〜44.1／約 76 体。
+- 結論: フレームの最大の負担は UI 画面の描画（8.7〜10.2 ms）。ワールド描画は約 3 ms で、エンティティを省いても FPS はほとんど変わらない。
+- ModMenuBE はインスタンスに入っていない。`removeFromQueue` はインスタンスの config.json を直接 true に変更（ホットリロード、ユーザーのベンチ用）。
+- 追加の計測: UI の関数（ScreenView::render、TextComponent::$render、SpriteComponent::render、InventoryItemRenderer::$render、HudCursorRenderer::$render）を最外側（Highest）と最内側（Lowest）の 2 重フックで計測し、他 Mod のフックが上乗せしている時間を出す。DLL SHA-256 `C1A45A83F18314BF5979DFD684E3A281CD3C368ACFFD28E93226D33EFBDECF0B`。ゲーム起動中のため未配置。

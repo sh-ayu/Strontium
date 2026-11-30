@@ -4,6 +4,7 @@
 
 #include "core/Config.hpp"
 
+#include <array>
 #include <atomic>
 #include <optional>
 #include <cstdint>
@@ -36,7 +37,18 @@ struct Counters {
     Counter actorDrawNs, actorDrawCount, checkNs;
 };
 
+// UI functions timed twice: outermost (includes every other mod's hook on that function) and
+// innermost (the game's own code only). The difference is what other mods add.
+inline constexpr std::size_t kUiProbeCount = 5;
+inline constexpr char const* kUiProbeNames[kUiProbeCount] = {
+    "ScreenView::render", "TextComponent::render", "SpriteComponent::render", "InventoryItemRenderer::render",
+    "HudCursorRenderer::render"};
+struct UiProbeSample {
+    std::uint64_t outerNs = 0, innerNs = 0, calls = 0;
+};
+
 struct StatsSnapshot {
+    std::array<UiProbeSample, kUiProbeCount> ui{};
     std::uint64_t frames = 0;
     double seconds = 0;
     std::uint64_t actorsSeen = 0, actorsDistance = 0, actorsOccluded = 0, actorsOtherPass = 0;
@@ -67,6 +79,8 @@ bool installRenderHooks();
 bool uninstallRenderHooks();
 // Timing-only hooks for /stro stats; failures are ignored.
 void installProfileHooks();
+// Takes (and resets) the UI probe totals since the last call.
+std::array<UiProbeSample, kUiProbeCount> takeUiProbes();
 bool uninstallProfileHooks();
 // Called on the game thread once per frame, after the frame is done.
 void onFrameEnd(std::uint64_t frame);

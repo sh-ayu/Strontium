@@ -6,10 +6,17 @@
 #include <ll/api/memory/Hook.h>
 #include <mc/client/game/ClientInstance.h>
 #include <mc/client/game/MinecraftGame.h>
+#include <mc/client/gui/controls/SpriteComponent.h>
+#include <mc/client/gui/controls/TextComponent.h>
+#include <mc/client/gui/controls/UIControl.h>
+#include <mc/client/gui/controls/renderers/HudCursorRenderer.h>
+#include <mc/client/gui/controls/renderers/InventoryItemRenderer.h>
 #include <mc/client/gui/screens/ScreenView.h>
+#include <mc/client/renderer/screen/MinecraftUIRenderContext.h>
 #include <mc/client/renderer/game/GameRenderer.h>
 
 #include <chrono>
+#include <vector>
 
 namespace sr {
 namespace {
@@ -52,6 +59,52 @@ LL_TYPE_INSTANCE_HOOK(
     charge(runtime().counters.renderFrameNs, start);
 }
 
+struct UiProbe {
+    Counter outerNs, innerNs, calls;
+};
+UiProbe gUi[kUiProbeCount];
+
+// Defines an outermost (Highest) and an innermost (Lowest) timing hook for one function.
+#define SR_UI_PROBE(NAME, INDEX, TYPE, TARGET, ...)                                                                    \
+    LL_TYPE_INSTANCE_HOOK(NAME##Outer, ll::memory::HookPriority::Highest, TYPE, TARGET, void, __VA_ARGS__) {         \
+        InFlight guard;                                                                                                \
+        auto const start = Clock::now();                                                                               \
+        origin(SR_FORWARD_ARGS);                                                                                       \
+        charge(gUi[INDEX].outerNs, start);                                                                             \
+        gUi[INDEX].calls.add();                                                                                        \
+    }                                                                                                                  \
+    LL_TYPE_INSTANCE_HOOK(NAME##Inner, ll::memory::HookPriority::Lowest, TYPE, TARGET, void, __VA_ARGS__) {          \
+        InFlight guard;                                                                                                \
+        auto const start = Clock::now();                                                                               \
+        origin(SR_FORWARD_ARGS);                                                                                       \
+        charge(gUi[INDEX].innerNs, start);                                                                             \
+    }
+
+#define SR_FORWARD_ARGS context
+SR_UI_PROBE(TextProbe, 1, TextComponent, &TextComponent::$render, UIRenderContext& context)
+SR_UI_PROBE(SpriteProbe, 2, SpriteComponent, &SpriteComponent::render, UIRenderContext& context)
+#undef SR_FORWARD_ARGS
+#define SR_FORWARD_ARGS context, client, owner, pass
+SR_UI_PROBE(ItemProbe, 3, InventoryItemRenderer, &InventoryItemRenderer::$render, MinecraftUIRenderContext& context,
+            IClientInstance& client, UIControl& owner, int pass)
+SR_UI_PROBE(CursorProbe, 4, HudCursorRenderer, &HudCursorRenderer::$render, MinecraftUIRenderContext& context,
+            IClientInstance& client, UIControl& owner, int pass)
+#undef SR_FORWARD_ARGS
+
+LL_TYPE_INSTANCE_HOOK(
+    ScreenInnerProfile,
+    ll::memory::HookPriority::Lowest,
+    ScreenView,
+    &ScreenView::render,
+    void,
+    UIRenderContext& context
+) {
+    InFlight guard;
+    auto const start = Clock::now();
+    origin(context);
+    charge(gUi[0].innerNs, start);
+}
+
 LL_TYPE_INSTANCE_HOOK(
     ScreenRenderProfile,
     ll::memory::HookPriority::Highest,
@@ -64,6 +117,8 @@ LL_TYPE_INSTANCE_HOOK(
     auto const start = Clock::now();
     origin(context);
     charge(runtime().counters.uiRenderNs, start);
+    charge(gUi[0].outerNs, start);
+    gUi[0].calls.add();
 }
 
 LL_TYPE_INSTANCE_HOOK(
@@ -81,6 +136,17 @@ LL_TYPE_INSTANCE_HOOK(
 
 bool clientUpdate = false, renderFrame = false, screenRender = false, endFrame = false;
 
+// Installed hooks, so that only those are removed again.
+struct Installed {
+    bool (*unhook)();
+};
+std::vector<Installed> gProbes;
+
+template <class Hook>
+void probe() {
+    if (Hook::hook() == 0) gProbes.push_back({[] { return Hook::unhook(); }});
+}
+
 } // namespace
 
 void installProfileHooks() {
@@ -88,10 +154,29 @@ void installProfileHooks() {
     renderFrame = RenderFrameProfile::hook() == 0;
     screenRender = ScreenRenderProfile::hook() == 0;
     endFrame = EndFrameProfile::hook() == 0;
+    probe<ScreenInnerProfile>();
+    probe<TextProbeOuter>();
+    probe<TextProbeInner>();
+    probe<SpriteProbeOuter>();
+    probe<SpriteProbeInner>();
+    probe<ItemProbeOuter>();
+    probe<ItemProbeInner>();
+    probe<CursorProbeOuter>();
+    probe<CursorProbeInner>();
+}
+
+std::array<UiProbeSample, kUiProbeCount> takeUiProbes() {
+    std::array<UiProbeSample, kUiProbeCount> out{};
+    for (std::size_t i = 0; i < kUiProbeCount; ++i) {
+        out[i] = {gUi[i].outerNs.take(), gUi[i].innerNs.take(), gUi[i].calls.take()};
+    }
+    return out;
 }
 
 bool uninstallProfileHooks() {
     bool ok = true;
+    for (auto it = gProbes.rbegin(); it != gProbes.rend(); ++it) ok = it->unhook() && ok;
+    gProbes.clear();
     if (endFrame) ok = EndFrameProfile::unhook() && ok;
     if (screenRender) ok = ScreenRenderProfile::unhook() && ok;
     if (renderFrame) ok = RenderFrameProfile::unhook() && ok;
