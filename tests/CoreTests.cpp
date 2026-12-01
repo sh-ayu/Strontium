@@ -443,7 +443,8 @@ void testConfig() {
     CHECK(reparsed.entityCulling.itemDistance == 64);
     CHECK(filled.find("skipHiddenPreparation") != std::string::npos);
     CHECK(reparsed.entityCulling.skipHiddenPreparation);
-    CHECK(!reparsed.entityCulling.skipUnlitInVibrantVisuals); // experimental, off by default
+    CHECK(reparsed.entityCulling.skipUnlitInVibrantVisuals); // on by default (user decision 2026-12-01)
+    CHECK(!parseConfig(R"({"entityCulling": {"skipUnlitInVibrantVisuals": false}})").entityCulling.skipUnlitInVibrantVisuals);
     CHECK(filled.find("particleCulling") != std::string::npos);
     CHECK(addMissingKeys(dumpConfig(ConfigData{})).empty());
     CHECK(throws([] { addMissingKeys(R"({"enabled": "yes"})"); })); // invalid files are not rewritten

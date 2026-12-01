@@ -271,3 +271,4 @@
 - Pending: torch-near shadow check (off/on visual compare). Stats line "GPU avg 5044.39 ms" in VV is a broken readout, to investigate.
 - Torch placed near the hidden mobs: "in darkness" dropped 34 -> 14.7 of 34 switched (lit mobs are no longer skipped, as intended). Visual off/on compare not yet reported.
 - GPU avg fix: getAverageGPUTime() returns milliseconds (read 5.04/5.72 next to a 5.8-6.0 ms render thread); the x1000 was removed. DLL CFC4C03A..., not deployed yet (game running).
+- 2026-12-01: user saw no visual difference off/on with the torch -> skipUnlitInVibrantVisuals now defaults to true ("experimental" dropped from the label). Tests 146/0. DLL 92D5B8E9..., modmenu D0F93034..., deployed with the GPU-unit fix; backup mod-backups\Strontium-20261201-223355. User config already had the key true (unchanged).
