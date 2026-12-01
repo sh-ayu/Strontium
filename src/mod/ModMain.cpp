@@ -565,10 +565,10 @@ std::vector<std::string> Mod::statsText() {
                     s.actorsSeen / f, s.actorsDistance / f, s.actorsOccluded / f, s.actorsOtherPass / f),
         fmt::format("Entity render queue/frame: {:.1f} full draws, switched to shadow-only {:.1f} by distance + {:.1f} by occlusion",
                     s.queueSeen / f, s.queueDistance / f, s.queueOccluded / f),
-        fmt::format("Preparation skipped/frame: {:.1f} (no sky light {:.1f}) | game's own shadow-only entries/frame: {:.1f} | skip hook: {}",
+        fmt::format("Preparation skipped/frame: {:.1f} (in darkness {:.1f}) | game's own shadow-only entries/frame: {:.1f} | skip hook: {}",
                     s.batchSkipped / f, s.queueSkyDark / f, s.nativeShadowEntries / f,
                     batchSkipHookStatus() + (arkeShadersActive() ? " (paused: Arke shaders on)" : "")
-                        + (runtime().vibrantVisuals.load() ? " (Vibrant Visuals: only entities without sky light)" : "")),
+                        + (runtime().vibrantVisuals.load() ? " (Vibrant Visuals: only entities in darkness)" : "")),
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),

@@ -448,11 +448,12 @@ LL_TYPE_INSTANCE_HOOK(
 // removed from the queue and their shadows are kept.
 
 std::unordered_set<Actor const*> gQueueSwitched; // game thread only
-// Culled actors that also get no sky light (caves, roofed buildings): they cast no sun or moon
-// shadow, so under Vibrant Visuals they can still be dropped from the batch. Game thread only.
+// Culled actors in complete darkness (no sky light and no block light, e.g. unlit caves where
+// hostile mobs spawn): they cast no sun, moon or point-light shadow, so under Vibrant Visuals
+// they can still be dropped from the batch. Game thread only.
 std::unordered_set<Actor const*> gQueueSkyDark;
 
-// True when no cell overlapped by the actor's box receives sky light. Large boxes answer false.
+// True when no cell overlapped by the actor's box receives sky or block light. Large boxes answer false.
 bool skyDark(Actor const& actor) {
     auto const& aabb = actor.getAABB();
     int const x0 = static_cast<int>(std::floor(aabb.min.x)), x1 = static_cast<int>(std::floor(aabb.max.x));
@@ -464,7 +465,12 @@ bool skyDark(Actor const& actor) {
     for (int x = x0; x <= x1; ++x)
         for (int y = y0; y <= y1; ++y)
             for (int z = z0; z <= z1; ++z)
-                if (region.getBrightnessPair(BlockPos{x, y, z}).sky->mValue != 0) return false;
+            {
+                // Sky light: sun and moon shadows. Block light: Vibrant Visuals point lights
+                // (torches, lanterns) also cast entity shadows, so a lit actor must stay.
+                auto const light = region.getBrightnessPair(BlockPos{x, y, z});
+                if (light.sky->mValue != 0 || light.block->mValue != 0) return false;
+            }
     return true;
 }
 std::atomic<bool> gQueueLayoutBad{false};

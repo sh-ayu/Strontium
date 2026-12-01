@@ -263,3 +263,4 @@
 - プロファイル上の割合（VV、メインスレッド）: queueChunk 9.9%（約 1.2 ms）、`_addToRenderChunkQueue`（0x537dad0）6.5%、0x53344e0 の自己時間 8.2%。`getMaterial` は上位に出ておらず、Gemini の「0.2〜0.5 ms 削減」という見積もりは過大とみられる。
 - 単純にスキップすることはできない: `LevelRendererPlayer::createViewRenderObject` が `mChunkRenderObjects` を move しているので、0x53344e0 を省くと次のフレームの地形が空になる（Gemini の指摘）。
 - 候補（どれも未着手）: ① queueChunk で空のレイヤーを呼ばない、② 0x53344e0 の重複除去を配列化する、③ カメラ静止時に結果を使い回す（寿命管理が難しい）。
+- 変更: VV では松明などの点光源も Mob の影を落とす（Microsoft の Deferred Lighting の資料と、Point Light Shadow Quality 設定の説明による）。そのため対象を「空の光もブロックの光も 0 の、真っ暗な場所」に絞った（`getBrightnessPair` の sky == 0 かつ block == 0）。敵対 Mob はブロックの光が 0 の場所に湧くので、明かりのない洞窟の Mob がおもな対象になる。点光源の影の届く距離が、ブロックの光の届く範囲（約 14 ブロック）を超えないかは未確認。
