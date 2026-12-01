@@ -79,6 +79,13 @@
                 }
               },
               {
+                "key": "entityCulling.skipUnlitInVibrantVisuals",
+                "label": {
+                  "en_US": "Vibrant Visuals: also skip hidden entities without sky light (experimental)",
+                  "ja_JP": "Vibrant Visuals: 空の光が届かない隠れたエンティティも省く（実験的）"
+                }
+              },
+              {
                 "key": "entityCulling.distanceCulling",
                 "label": {
                   "en_US": "Distance limits",

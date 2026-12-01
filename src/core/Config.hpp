@@ -21,6 +21,9 @@ struct EntityCullingConfig {
     // Uses an unexported game function, verified by version and bytes. Nothing visible changes:
     // only actors already culled are skipped, and only while no shadow maps are drawn.
     bool skipHiddenPreparation = true;
+    // Vibrant Visuals: also skip culled entities that get no sky light (no sun or moon shadow).
+    // Off by default until shadows from other light sources are confirmed not to need them.
+    bool skipUnlitInVibrantVisuals = false;
 };
 
 struct BlockEntityCullingConfig {

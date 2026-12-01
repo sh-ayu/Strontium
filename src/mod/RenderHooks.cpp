@@ -22,6 +22,7 @@
 #include <mc/world/actor/ActorType.h>
 #include <mc/world/level/BlockPos.h>
 #include <mc/world/level/BlockSource.h>
+#include <mc/world/level/block/BrightnessPair.h>
 #include <mc/world/level/block/Block.h>
 #include <mc/world/level/block/BlockType.h>
 #include <mc/world/level/block/actor/BlockActorType.h>
@@ -447,6 +448,25 @@ LL_TYPE_INSTANCE_HOOK(
 // removed from the queue and their shadows are kept.
 
 std::unordered_set<Actor const*> gQueueSwitched; // game thread only
+// Culled actors that also get no sky light (caves, roofed buildings): they cast no sun or moon
+// shadow, so under Vibrant Visuals they can still be dropped from the batch. Game thread only.
+std::unordered_set<Actor const*> gQueueSkyDark;
+
+// True when no cell overlapped by the actor's box receives sky light. Large boxes answer false.
+bool skyDark(Actor const& actor) {
+    auto const& aabb = actor.getAABB();
+    int const x0 = static_cast<int>(std::floor(aabb.min.x)), x1 = static_cast<int>(std::floor(aabb.max.x));
+    int const y0 = static_cast<int>(std::floor(aabb.min.y)), y1 = static_cast<int>(std::floor(aabb.max.y));
+    int const z0 = static_cast<int>(std::floor(aabb.min.z)), z1 = static_cast<int>(std::floor(aabb.max.z));
+    if (x1 < x0 || y1 < y0 || z1 < z0) return false;
+    if (static_cast<long long>(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 48) return false;
+    auto const& region = actor.getDimensionBlockSourceConst();
+    for (int x = x0; x <= x1; ++x)
+        for (int y = y0; y <= y1; ++y)
+            for (int z = z0; z <= z1; ++z)
+                if (region.getBrightnessPair(BlockPos{x, y, z}).sky->mValue != 0) return false;
+    return true;
+}
 std::atomic<bool> gQueueLayoutBad{false};
 std::atomic<std::size_t> gQueueLayoutBadSize{0};
 // Last frame in which the game itself queued a shadow-only entry (0: never). While shadow maps
@@ -497,6 +517,7 @@ LL_TYPE_INSTANCE_HOOK(
             }
         }
         gQueueSwitched.clear();
+        gQueueSkyDark.clear();
         return;
     }
     auto& counters = runtime().counters;
@@ -518,6 +539,10 @@ LL_TYPE_INSTANCE_HOOK(
     // the queue is carried over between frames instead of rebuilt.
     auto& switched = gQueueSwitched;
     std::unordered_set<Actor const*> next;
+    std::unordered_set<Actor const*> nextDark;
+    bool const checkDark = runtime().vibrantVisuals.load(std::memory_order_relaxed)
+                        && settings->config.entityCulling.skipHiddenPreparation
+                        && settings->config.entityCulling.skipUnlitInVibrantVisuals;
     for (auto&& [actor, context] : queue) {
         Actor* target = actor.get();
         if (!target) continue;
@@ -547,9 +572,21 @@ LL_TYPE_INSTANCE_HOOK(
         } else {
             context = ShadowContext::ShadowOnly;
             next.insert(target);
+            if (checkDark) {
+                bool dark = false;
+                try {
+                    dark = skyDark(*target);
+                } catch (...) {
+                }
+                if (dark) {
+                    nextDark.insert(target);
+                    counters.queueSkyDark.add();
+                }
+            }
         }
     }
     switched.swap(next);
+    gQueueSkyDark.swap(nextDark);
 }
 
 // ---- World pass scope -------------------------------------------------------------------------
@@ -630,8 +667,12 @@ bool shouldSkipBatchAdd(Actor const* actor) {
     if (!settings || !settings->config.entityCulling.enabled || !settings->config.entityCulling.skipHiddenPreparation)
         return false;
     if (!tWorldContext || !onGameThread() || gQueueLayoutBad.load(std::memory_order_relaxed)) return false;
-    if (nativeShadowsRecent() || arkeShadersActive() || runtime().vibrantVisuals.load(std::memory_order_relaxed))
-        return false;
+    if (nativeShadowsRecent() || arkeShadersActive()) return false;
+    // Vibrant Visuals draws shadow maps from the same entries: only actors without sky light
+    // (no sun or moon shadow) may be dropped.
+    if (runtime().vibrantVisuals.load(std::memory_order_relaxed))
+        return settings->config.entityCulling.skipUnlitInVibrantVisuals && gQueueSkyDark.contains(actor)
+            && gQueueSwitched.contains(actor);
     return gQueueSwitched.contains(actor);
 }
 

@@ -38,7 +38,7 @@ struct Counters {
     Counter levelRenderNs, preRenderNs, skyNs, updateGraphicsNs;
     Counter rdRenderThreadUs, rdWaitUs, rdSamples;
     Counter actorDrawNs, actorDrawCount, checkNs;
-    Counter batchSkipped, nativeShadowEntries;
+    Counter batchSkipped, nativeShadowEntries, queueSkyDark;
 };
 
 // UI functions timed twice: outermost (includes every other mod's hook on that function) and
@@ -66,7 +66,7 @@ struct StatsSnapshot {
     std::uint64_t rdRenderThreadUs = 0, rdWaitUs = 0, rdSamples = 0;
     double rdGpuMs = -1, rdTargetMs = -1;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
-    std::uint64_t batchSkipped = 0, nativeShadowEntries = 0;
+    std::uint64_t batchSkipped = 0, nativeShadowEntries = 0, queueSkyDark = 0;
 };
 
 struct Runtime {

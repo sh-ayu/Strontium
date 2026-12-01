@@ -248,3 +248,10 @@
 - VV、省略を止めた版（`5319754`）での目視: 隠れた Mob の影は `.stro off` と `.stro on` で変わらなかった（ユーザー確認）。`.stro stats` は `paused: Vibrant Visuals shadows`、判定コストは 0.151 ms。
 - VV の `.stro bench 30`: OFF 73.3 / ON 71.2 FPS、−2.8%、ラウンドごとに −1.4 / +3.7 / +1.5 / −1.8 / −18.2 / −0.0。−18.2 を外れ値として除くと、ほぼ 0（中央値は −0.7 前後）。VV では今のところ効果がなく、判定のコストだけがかかっている。
 - GPU が詰まる PC（低スペック GPU で VV）なら、ShadowOnly への切り替えで本体の描画を省ける分が効く可能性があるが、未確認。
+
+### VV: 空の光が届かない隠れた Mob の省略（案A、実験的、既定オフ）
+
+- 遮蔽または距離で ShadowOnly にした Mob のうち、当たり判定（AABB）が重なるセルのどれにも空の光が届いていない（`BlockSource::getBrightnessPair().sky == 0`）ものを `gQueueSkyDark` に記録する。VV のときは、この Mob に限ってバッチへの追加を省く。セルが 48 個を超える大きな Mob は対象外。
+- 根拠: 空の光が 0 の場所には太陽・月の光が直接届かないので、影マップに影を落とさない。光源（松明など）による Mob の影が VV にあるかは未確認。そのため設定 `entityCulling.skipUnlitInVibrantVisuals` は既定オフにし、ModMenu に「実験的」と表示する。
+- `.stro stats` の `Preparation skipped/frame: x (no sky light y)` で数を見られる。テストは 145 チェック、失敗 0（clang-cl）。
+- 案B（0x53344e0 の地形処理の解析）は、DeepSeek（1z/deepseek-v4.1-flash）が並行して調査中。報告は `research/terrain-0x53344e0.md` に出る。
