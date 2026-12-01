@@ -164,6 +164,8 @@ bool uninstallBatchSkipHook() {
     return true;
 }
 
+bool batchSkipHookInstalled() { return gInstalled.load(std::memory_order_acquire); }
+
 std::string batchSkipHookStatus() {
     std::lock_guard lock(gMutex);
     return gStatus;

@@ -470,21 +470,31 @@ LL_TYPE_INSTANCE_HOOK(
     }
     auto const* settings = activeSettings();
     if (!onGameThread()) return;
-    auto const eye = settings && settings->config.entityCulling.enabled
+    // Switching an entry to ShadowOnly saves nothing by itself: the data-driven renderer still
+    // prepares the actor (measured: -3.4% from the check cost alone). It pays off only when the
+    // batch skip hook drops those actors, or while the game draws shadow maps (then the main draw
+    // of a hidden actor is skipped and its shadow kept). Otherwise the queue is left alone.
+    bool const useful = batchSkipHookInstalled() || nativeShadowsRecent();
+    auto const eye = settings && settings->config.entityCulling.enabled && useful
                          ? gCamera.current(runtime().frame.load(std::memory_order_relaxed))
                          : std::nullopt;
     if (!eye) {
         // Off (or no camera yet): put back anything this hook switched, in case the queue is
-        // carried over between frames.
-        if (!gQueueSwitched.empty() && !gQueueLayoutBad.load(std::memory_order_relaxed)) {
+        // carried over between frames, and keep watching for the game's own shadow-only entries.
+        if (!gQueueLayoutBad.load(std::memory_order_relaxed)) {
             auto& pending = mActorRenderQueue.get();
             if (pending.keys().size() == pending.values().size()) {
-                for (auto&& [actor, context] : pending)
-                    if (context == ShadowContext::ShadowOnly && gQueueSwitched.contains(actor.get()))
-                        context = ShadowContext::FullDraw;
+                for (auto&& [actor, context] : pending) {
+                    bool const ours = context == ShadowContext::ShadowOnly && gQueueSwitched.contains(actor.get());
+                    if (ours) context = ShadowContext::FullDraw;
+                    else if (context == ShadowContext::ShadowOnly || context == ShadowContext::PlayerShadowMapOnly) {
+                        runtime().counters.nativeShadowEntries.add();
+                        gNativeShadowFrame = runtime().frame.load(std::memory_order_relaxed);
+                    }
+                }
             }
-            gQueueSwitched.clear();
         }
+        gQueueSwitched.clear();
         return;
     }
     auto& counters = runtime().counters;
@@ -608,13 +618,17 @@ std::optional<std::size_t> renderQueueLayoutProblem() {
     return gQueueLayoutBadSize.load();
 }
 
+bool nativeShadowsRecent() {
+    auto const frame = runtime().frame.load(std::memory_order_relaxed);
+    return gNativeShadowFrame != 0 && frame <= gNativeShadowFrame + kNativeShadowHoldFrames;
+}
+
 bool shouldSkipBatchAdd(Actor const* actor) {
     auto const* settings = activeSettings();
     if (!settings || !settings->config.entityCulling.enabled || !settings->config.entityCulling.skipHiddenPreparation)
         return false;
     if (!tWorldContext || !onGameThread() || gQueueLayoutBad.load(std::memory_order_relaxed)) return false;
-    auto const frame = runtime().frame.load(std::memory_order_relaxed);
-    if (gNativeShadowFrame != 0 && frame <= gNativeShadowFrame + kNativeShadowHoldFrames) return false;
+    if (nativeShadowsRecent()) return false;
     return gQueueSwitched.contains(actor);
 }
 

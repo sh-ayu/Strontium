@@ -100,11 +100,14 @@ std::optional<std::size_t> renderQueueLayoutProblem();
 // the actor to ShadowOnly this frame, the world view is being drawn on the game thread, and the
 // game has not produced shadow-only entries of its own recently (shadow maps are off).
 bool shouldSkipBatchAdd(Actor const* actor);
+// Game thread only: the game queued shadow-only entries of its own in the last 600 frames.
+bool nativeShadowsRecent();
 // Batch skip hook (BatchSkipHook.cpp). Installed on first use, after version and byte checks.
 void ensureBatchSkipHook();
 void allowBatchSkipHook(); // called on enable
 bool uninstallBatchSkipHook();
 std::string batchSkipHookStatus();
+bool batchSkipHookInstalled();
 
 struct InFlight {
     InFlight() { runtime().inFlight.fetch_add(1, std::memory_order_acq_rel); }
