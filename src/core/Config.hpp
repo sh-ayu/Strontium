@@ -57,6 +57,12 @@ struct SystemConfig {
     bool disablePowerThrottling = true;
 };
 
+struct TerrainConfig {
+    // Replaces LevelRendererCamera::queueChunk's per-layer calls with an inlined scan and O(1)
+    // material lookup table. Verified by game version and exact bytes; output is identical.
+    bool fastChunkQueue = false;
+};
+
 struct ConfigData {
     int version = 1;
     bool enabled = true;
@@ -66,6 +72,7 @@ struct ConfigData {
     ParticleCullingConfig particleCulling;
     OcclusionConfig occlusion;
     SystemConfig system;
+    TerrainConfig terrain;
 };
 
 // Clamps every field to a supported range.

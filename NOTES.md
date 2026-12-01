@@ -273,3 +273,22 @@
 - GPU avg fix: getAverageGPUTime() returns milliseconds (read 5.04/5.72 next to a 5.8-6.0 ms render thread); the x1000 was removed. DLL CFC4C03A..., not deployed yet (game running).
 - 2026-12-01: user saw no visual difference off/on with the torch -> skipUnlitInVibrantVisuals now defaults to true ("experimental" dropped from the label). Tests 146/0. DLL 92D5B8E9..., modmenu D0F93034..., deployed with the GPU-unit fix; backup mod-backups\Strontium-20261201-223355. User config already had the key true (unchanged).
 - 2026-12-01: `/stro diagnose [3-30]` (one-shot): stats at 2 s (also logged as "Stats:"), UI listener timing 2-7 s, sampling from 3 s. Timing hooks tag the game thread's frame section (PhaseScope); the sampler records it per sample and the report adds "Game thread by frame section" with owner module (first non-Windows module from the leaf), leaf module, mods on the stack, top functions. Stats now split end frame into game vs other mods (Lowest-priority inner hook). GPT-5.5 review: no high/medium; fixed Windows-dir prefix check, already-running UI profile message, no split when the inner hook is missing. Tests 150/0. DLL 0BB0D8ED..., deployed.
+
+### 2026-12-02 6 か所 `.stro diagnose` と `terrain.fastChunkQueue`（実験的、既定オフ）
+
+- 6 か所の `.stro diagnose`（DLL `0BB0D8ED…`、起動〜終了までエラーなし）:
+  - VV オン洞窟（壁なし）: 124 FPS / 8.03 ms（pre-render 0.63、render level 2.03、UI 2.64、end frame 0.99、描画スレッド 6.23、GPU 73%）
+  - VV オン洞窟（壁あり）: 131 FPS / 7.66 ms（ShadowOnly 34.0、暗所 0 でスキップ 0）
+  - VV オン地上: 45 FPS / 22.09 ms（**pre-render 7.99 ms〈36%〉**、end frame 5.23 ms〈game 5.23、other mods 0.00、描画スレッド 20.00 ms 待ち 2.98 ms〉、UI 3.36 ms〈LightweightHud 2.70 ms〉、GPU 74%）
+  - VV オフ地上: 172 FPS / 5.80 ms（**pre-render 1.59 ms〈27%〉**、UI 1.90、end frame 0.73、描画スレッド 2.50、GPU 27%）
+  - VV オフ洞窟（壁なし）: 165 FPS / 6.05 ms（render level 1.29、UI 2.34〈LightweightHud 0.93、Neat 0.55、SoundRadar 0.24〉）
+  - VV オフ洞窟（壁あり）: 254 FPS / 3.94 ms（37 体中 36 体スキップ、render level 0.21 ms、判定コスト 0.078 ms）
+- `end frame` の他 Mod 上乗せは全 6 か所で 0.00 ms（`arke.dll` は 0〜1%）。VV オン地上の `level pre-render`（7.99 ms）は `0x53344e0` 自己時間 40.8%、`getRangeIndices` (`0x6b0d1d0`) 19.9%、`queueChunk` (`0x537dde0`) 11.2%、`_addToRenderChunkQueue` (`0x537dad0`) 6.9%、`0x56b9770` 6.1%、`getMaterial` 1.6%。
+- 実装: `src/core/TerrainQueue.hpp` + `src/mod/TerrainQueueHook.cpp`（設定 `terrain.fastChunkQueue`、既定 `false`）。
+  - `LevelRendererCamera::queueChunk` (`0x537dde0`) をフックし、10〜17 レイヤーの `_addToRenderChunkQueue` / `getRangeIndices` / `createLayerRenderObject` をインライン展開して空レイヤー呼び出しを撤廃、`getMaterial` (`0x5ac9680`) をフレーム単位の 2 スロット thread-local LUT でキャッシュ。ベクタ再確保のみゲーム本体の `0x38392c0` を呼ぶ。1.26.60 バージョンガード＋8 箇所バイト検証＋17 レイヤー定数検証付き。
+- GPT-6.2-sol 初見レビュー反映:
+  - High: マテリアルキャッシュをフレーム単位（`frame` をキーに追加）にして解放済みノード参照・ABA 問題を排除。アンフック競合は既存フック群と共通の設計のため維持。
+  - Medium: `addToChunkQueue` 戻り値と `ChunkLayerRenderObject` 先頭を `uint64_t chunkIdx` に修正、`readable()` 失敗時の未マップ参照を修正、他 Mod の先頭 `E9` フックがある場合はチェーンせず安全に無効化するよう変更。
+  - Low: 頂点バッファ tag 3 の第 2 ストリーム読み取りを短絡評価に修正。
+- 検証: `strontium_tests` 180 チェック、失敗 0。`Strontium.dll` ビルド成功（警告なし）。
+- 配置: `マイ1.26.60.05インスタンス` へ配置（バックアップ `mod-backups\Strontium-20261202-014818`）。SHA-256 一致: `Strontium.dll` `01729D9CABB69FA34CD388280FED944F9E92052E30E19C12CE03DF02FD6FA347`、`modmenu.json` `1878C59B4C574AE8650D2E88426E129FCEF6A8429DAB827E71FF34B072906BAB`。既存 `config.json` は未変更。実機での描画・ベンチは未確認。

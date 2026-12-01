@@ -39,6 +39,7 @@ struct Counters {
     Counter rdRenderThreadUs, rdWaitUs, rdSamples;
     Counter actorDrawNs, actorDrawCount, checkNs;
     Counter batchSkipped, nativeShadowEntries, queueSkyDark;
+    Counter terrainChunksQueued, terrainLayersEmitted;
 };
 
 // UI functions timed twice: outermost (includes every other mod's hook on that function) and
@@ -67,6 +68,7 @@ struct StatsSnapshot {
     double rdGpuMs = -1, rdTargetMs = -1;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
     std::uint64_t batchSkipped = 0, nativeShadowEntries = 0, queueSkyDark = 0;
+    std::uint64_t terrainChunksQueued = 0, terrainLayersEmitted = 0;
 };
 
 // Which part of the frame the game thread is in, set by the timing hooks (ProfileHooks.cpp) and
@@ -130,6 +132,12 @@ void allowBatchSkipHook(); // called on enable
 bool uninstallBatchSkipHook();
 std::string batchSkipHookStatus();
 bool batchSkipHookInstalled();
+// Fast terrain chunk queue hook (TerrainQueueHook.cpp). Installed on first use, after checks.
+void ensureTerrainQueueHook();
+void allowTerrainQueueHook();
+bool uninstallTerrainQueueHook();
+std::string terrainQueueHookStatus();
+bool terrainQueueHookInstalled();
 // Arke with a shader pack enabled (ArkeGuard.cpp); polled by the config watcher thread.
 void pollArkeState();
 bool arkeShadersActive();

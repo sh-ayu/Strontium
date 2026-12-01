@@ -250,6 +250,7 @@ bool Mod::enable() {
     }
     installProfileHooks();
     allowBatchSkipHook();
+    allowTerrainQueueHook();
     if (!installRenderHooks()) {
         logger().error("Could not install the render hooks. Culling stays off.");
         disable();
@@ -293,7 +294,8 @@ bool Mod::disable() {
     drain(500ms);
     bool const profiles = uninstallProfileHooks();
     bool const batch = uninstallBatchSkipHook();
-    bool const renders = uninstallRenderHooks() && profiles && batch;
+    bool const terrain = uninstallTerrainQueueHook();
+    bool const renders = uninstallRenderHooks() && profiles && batch && terrain;
     bool const commands = CommandHook::unhook();
     bool const frames = FrameHook::unhook();
     bool const drained = drain(500ms);
@@ -352,10 +354,10 @@ void Mod::afterFrame() {
     rt.localPlayer.store(local, std::memory_order_relaxed);
     rt.localVehicle.store(vehicle, std::memory_order_relaxed);
     onFrameEnd(frame);
-    // The batch skip hook is installed (after its checks) only once the option is turned on.
-    if (auto const* settings = rt.settings.load(std::memory_order_acquire);
-        settings && settings->active && settings->config.entityCulling.skipHiddenPreparation) {
-        ensureBatchSkipHook();
+    // The batch skip and terrain queue hooks are installed (after their checks) only once turned on.
+    if (auto const* settings = rt.settings.load(std::memory_order_acquire); settings && settings->active) {
+        if (settings->config.entityCulling.skipHiddenPreparation) ensureBatchSkipHook();
+        if (settings->config.terrain.fastChunkQueue) ensureTerrainQueueHook();
     }
     // RenderDragon's own timings for the last completed frame (read-only queries).
     if (auto* builder = renderDragonFrameBuilder()) {
@@ -405,6 +407,8 @@ void Mod::afterFrame() {
         s.batchSkipped = c.batchSkipped.take();
         s.nativeShadowEntries = c.nativeShadowEntries.take();
         s.queueSkyDark = c.queueSkyDark.take();
+        s.terrainChunksQueued = c.terrainChunksQueued.take();
+        s.terrainLayersEmitted = c.terrainLayersEmitted.take();
         s.updateNs = c.updateNs.take();
         s.worldPassNs = c.worldPassNs.take();
         s.queueBuildNs = c.queueBuildNs.take();
@@ -531,7 +535,7 @@ std::string Mod::statusText() {
     auto const& c = mConfig;
     return fmt::format(
         "{} | entities {} (occlusion {}, distance {}) | block entities {} (occlusion {}, distance {}) | "
-        "particles {} ({} blocks) | skip hidden preparation {} | power throttling off: {}",
+        "particles {} ({} blocks) | skip hidden preparation {} | fast chunk queue {} | power throttling off: {}",
         active ? "ON" : "OFF",
         onOff(c.entityCulling.enabled),
         onOff(c.entityCulling.occlusion),
@@ -542,6 +546,7 @@ std::string Mod::statusText() {
         onOff(c.particleCulling.enabled),
         c.particleCulling.maxDistance,
         onOff(c.entityCulling.skipHiddenPreparation),
+        onOff(c.terrain.fastChunkQueue),
         onOff(c.system.disablePowerThrottling)
     );
 }
@@ -586,6 +591,8 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
+        fmt::format("Terrain queue/frame: {:.1f} chunks ({:.1f} non-empty layers) | hook: {}",
+                    s.terrainChunksQueued / f, s.terrainLayersEmitted / f, terrainQueueHookStatus()),
         fmt::format("Cost {:.3f} ms/frame ({:.0f} cell tests, {:.0f} world lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
                     s.checkNs / 1e6 / f, s.rayLookups / f, s.worldLookups / f, s.budgetExhausted, avgDrawUs),
         fmt::format("Frame {:.2f} ms = game update {:.2f} ms (world view {:.2f}, entity queue {:.2f}, rest {:.2f}) + {:.2f} ms outside update | queue carried over {:.1f}/frame",

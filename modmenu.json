@@ -222,6 +222,25 @@
           },
           {
             "title": {
+              "en_US": "Terrain",
+              "ja_JP": "地形"
+            },
+            "options": [
+              {
+                "key": "terrain.fastChunkQueue",
+                "label": {
+                  "en_US": "Fast terrain chunk queueing (experimental)",
+                  "ja_JP": "地形チャンクの描画キュー登録を高速化（実験的）"
+                },
+                "description": {
+                  "en_US": "Inlines empty-layer checks and caches terrain material lookups; visually identical",
+                  "ja_JP": "空レイヤーの呼び出しを省きマテリアル検索をキャッシュします。見た目は変わりません"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
               "en_US": "System",
               "ja_JP": "システム"
             },
