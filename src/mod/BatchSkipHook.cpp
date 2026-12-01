@@ -25,6 +25,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -63,6 +64,7 @@ void* gOriginal = nullptr;
 void* gTarget = nullptr;
 std::mutex gMutex;
 bool gAttempted = false;
+bool gSharedWithOtherHook = false;
 bool gClosed = true; // set by uninstall, cleared by allowBatchSkipHook(): no install after disable
 std::atomic<bool> gInstalled{false};
 std::string gStatus = "not requested";
@@ -98,7 +100,19 @@ std::string validate(std::uintptr_t exe) {
     auto const* dos = reinterpret_cast<IMAGE_DOS_HEADER const*>(exe);
     auto const* nt = reinterpret_cast<IMAGE_NT_HEADERS64 const*>(exe + dos->e_lfanew);
     std::uintptr_t const size = nt->OptionalHeader.SizeOfImage;
-    if (!matches(exe, size, kAddRva, kAddBytes)) return "disabled: batch add function bytes differ (other build or hooked)";
+    if (!matches(exe, size, kAddRva, kAddBytes)) {
+        // Another mod may already hook it: its 5-byte jmp replaces exactly the first four
+        // instructions (push r14, rsi, rdi, rbp). The rest must still be the original code; the
+        // hook is then chained (LeviLamina relocates the jmp into the trampoline).
+        auto const* code = reinterpret_cast<unsigned char const*>(exe + kAddRva);
+        if (!readable(exe + kAddRva, sizeof kAddBytes) || code[0] != 0xE9
+            || std::memcmp(code + 5, kAddBytes + 5, sizeof kAddBytes - 5) != 0) {
+            char first[8];
+            std::snprintf(first, sizeof first, "%02X %02X", code[0], code[1]);
+            return std::string("disabled: batch add function bytes differ (starts ") + first + ")";
+        }
+        gSharedWithOtherHook = true;
+    }
     if (!matches(exe, size, kPushRva, kPushBytes)) return "disabled: batch element bytes differ";
     if (!matches(exe, size, kCallRva, kCallBytes)) return "disabled: entity loop call site differs";
     if (!matches(exe, size, kResultRva, kResultBytes)) return "disabled: entity loop result check differs";
@@ -123,7 +137,8 @@ void ensureBatchSkipHook() {
         return;
     }
     gInstalled.store(true, std::memory_order_release);
-    gStatus = "active (bytes and version verified)";
+    gStatus = gSharedWithOtherHook ? "active, chained after another mod's hook (bytes and version verified)"
+                                   : "active (bytes and version verified)";
 }
 
 void allowBatchSkipHook() {
