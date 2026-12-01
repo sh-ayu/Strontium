@@ -19,12 +19,31 @@
 #include <mc/client/renderer/game/LevelRendererCamera.h>
 
 #include <chrono>
+#include <thread>
 #include <vector>
 
 namespace sr {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+// Marks the frame section for the sampling profiler; the previous section comes back on exit.
+// Only the game thread (the one afterFrame runs on) is tagged, so a call from another thread
+// does not change it.
+struct PhaseScope {
+    FramePhase previous;
+    bool active;
+    explicit PhaseScope(FramePhase phase) {
+        auto& rt = runtime();
+        active = rt.gameThread.load(std::memory_order_relaxed) == std::this_thread::get_id();
+        previous = active ? rt.phase.exchange(phase, std::memory_order_relaxed) : FramePhase::Other;
+    }
+    ~PhaseScope() {
+        if (active) runtime().phase.store(previous, std::memory_order_relaxed);
+    }
+    PhaseScope(PhaseScope const&) = delete;
+    PhaseScope& operator=(PhaseScope const&) = delete;
+};
 
 void charge(Counter& counter, Clock::time_point start) {
     counter.add(static_cast<std::uint64_t>(
@@ -42,6 +61,7 @@ LL_TYPE_INSTANCE_HOOK(
     bool allowGameUpdate
 ) {
     InFlight guard;
+    PhaseScope phase(FramePhase::ClientLogic);
     auto const start = Clock::now();
     bool const result = origin(isInitFinished, allowGameUpdate);
     charge(runtime().counters.clientUpdateNs, start);
@@ -57,6 +77,7 @@ LL_TYPE_INSTANCE_HOOK(
     float alpha
 ) {
     InFlight guard;
+    PhaseScope phase(FramePhase::RenderFrame);
     auto const start = Clock::now();
     origin(alpha);
     charge(runtime().counters.renderFrameNs, start);
@@ -66,6 +87,7 @@ LL_TYPE_INSTANCE_HOOK(
 LL_TYPE_INSTANCE_HOOK(LevelRenderProfile, ll::memory::HookPriority::Highest, LevelRenderer,
                       &LevelRenderer::renderLevel, void, ScreenContext& screen, FrameRenderObject const& frame) {
     InFlight guard;
+    PhaseScope phase(FramePhase::LevelRender);
     auto const start = Clock::now();
     origin(screen, frame);
     charge(runtime().counters.levelRenderNs, start);
@@ -75,6 +97,7 @@ LL_TYPE_INSTANCE_HOOK(PreRenderProfile, ll::memory::HookPriority::Highest, Level
                       &LevelRenderer::preRenderUpdate, void, ScreenContext& screen,
                       LevelRenderPreRenderUpdateParameters& parameters) {
     InFlight guard;
+    PhaseScope phase(FramePhase::PreRender);
     auto const start = Clock::now();
     origin(screen, parameters);
     charge(runtime().counters.preRenderNs, start);
@@ -93,6 +116,7 @@ LL_TYPE_INSTANCE_HOOK(UpdateGraphicsProfile, ll::memory::HookPriority::Highest, 
                       &MinecraftGame::updateGraphics, void,
                       Bedrock::NotNullNonOwnerPtr<IClientInstance> const& client, Timer const& timer) {
     InFlight guard;
+    PhaseScope phase(FramePhase::UpdateGraphics);
     auto const start = Clock::now();
     origin(client, timer);
     charge(runtime().counters.updateGraphicsNs, start);
@@ -153,6 +177,7 @@ LL_TYPE_INSTANCE_HOOK(
     UIRenderContext& context
 ) {
     InFlight guard;
+    PhaseScope phase(FramePhase::Ui);
     auto const start = Clock::now();
     origin(context);
     charge(runtime().counters.uiRenderNs, start);
@@ -168,9 +193,24 @@ LL_TYPE_INSTANCE_HOOK(
     void
 ) {
     InFlight guard;
+    PhaseScope phase(FramePhase::EndFrame);
     auto const start = Clock::now();
     origin();
     charge(runtime().counters.endFrameNs, start);
+}
+
+// The game's own endFrame, inside every other mod's hook on it (outer minus inner = other mods).
+LL_TYPE_INSTANCE_HOOK(
+    EndFrameInnerProfile,
+    ll::memory::HookPriority::Lowest,
+    MinecraftGame,
+    &MinecraftGame::endFrame,
+    void
+) {
+    InFlight guard;
+    auto const start = Clock::now();
+    origin();
+    charge(runtime().counters.endFrameInnerNs, start);
 }
 
 bool clientUpdate = false, renderFrame = false, screenRender = false, endFrame = false;
@@ -194,6 +234,7 @@ void installProfileHooks() {
     screenRender = ScreenRenderProfile::hook() == 0;
     endFrame = EndFrameProfile::hook() == 0;
     probe<ScreenInnerProfile>();
+    probe<EndFrameInnerProfile>();
     probe<LevelRenderProfile>();
     probe<PreRenderProfile>();
     probe<SkyProfile>();

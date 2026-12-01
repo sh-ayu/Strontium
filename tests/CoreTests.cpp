@@ -462,6 +462,10 @@ void testCommands() {
     CHECK(parseCommand(".stro sample").kind == CommandKind::Sample);
     CHECK(parseCommand(".stro sample 20").seconds == 20);
     CHECK(parseCommand(".stro sample 99").kind == CommandKind::Invalid);
+    CHECK(parseCommand(".stro diagnose").kind == CommandKind::Diagnose);
+    CHECK(parseCommand(".stro diagnose").seconds == 10);
+    CHECK(parseCommand(".stro diagnose 15").seconds == 15);
+    CHECK(parseCommand(".stro diagnose 2").kind == CommandKind::Invalid);
     CHECK(parseCommand("/stro bench").kind == CommandKind::Bench);
     CHECK(parseCommand("/stro bench").seconds == 10);
     CHECK(parseCommand("/stro bench 20").seconds == 20);

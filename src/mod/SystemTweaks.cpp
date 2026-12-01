@@ -14,4 +14,6 @@ bool setPowerThrottlingDisabled(bool disabled) {
     return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof state) != FALSE;
 }
 
+unsigned long currentThreadId() { return GetCurrentThreadId(); }
+
 } // namespace sr

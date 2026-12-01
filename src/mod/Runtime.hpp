@@ -34,7 +34,7 @@ struct Counters {
     Counter particlesSeen, particlesCulled;
     Counter rayLookups, budgetExhausted, worldLookups;
     Counter updateNs, worldPassNs, queueBuildNs, queueCarried;
-    Counter clientUpdateNs, renderFrameNs, uiRenderNs, endFrameNs;
+    Counter clientUpdateNs, renderFrameNs, uiRenderNs, endFrameNs, endFrameInnerNs;
     Counter levelRenderNs, preRenderNs, skyNs, updateGraphicsNs;
     Counter rdRenderThreadUs, rdWaitUs, rdSamples;
     Counter actorDrawNs, actorDrawCount, checkNs;
@@ -61,13 +61,30 @@ struct StatsSnapshot {
     std::uint64_t particlesSeen = 0, particlesCulled = 0;
     std::uint64_t rayLookups = 0, budgetExhausted = 0, worldLookups = 0;
     std::uint64_t updateNs = 0, worldPassNs = 0, queueBuildNs = 0, queueCarried = 0;
-    std::uint64_t clientUpdateNs = 0, renderFrameNs = 0, uiRenderNs = 0, endFrameNs = 0;
+    std::uint64_t clientUpdateNs = 0, renderFrameNs = 0, uiRenderNs = 0, endFrameNs = 0, endFrameInnerNs = 0;
     std::uint64_t levelRenderNs = 0, preRenderNs = 0, skyNs = 0, updateGraphicsNs = 0;
     std::uint64_t rdRenderThreadUs = 0, rdWaitUs = 0, rdSamples = 0;
     double rdGpuMs = -1, rdTargetMs = -1;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
     std::uint64_t batchSkipped = 0, nativeShadowEntries = 0, queueSkyDark = 0;
 };
+
+// Which part of the frame the game thread is in, set by the timing hooks (ProfileHooks.cpp) and
+// read by the sampling profiler while that thread is suspended. Nested sections restore the outer one.
+enum class FramePhase : std::uint8_t {
+    Other,
+    ClientLogic,
+    UpdateGraphics,
+    RenderFrame,
+    PreRender,
+    LevelRender,
+    Ui,
+    EndFrame,
+    Count
+};
+inline constexpr char const* kFramePhaseNames[static_cast<std::size_t>(FramePhase::Count)] = {
+    "outside the timed sections", "client logic", "update graphics", "render frame (other)",
+    "level pre-render",           "render level", "UI screens",      "end frame"};
 
 struct Runtime {
     std::atomic<Settings const*> settings{nullptr};
@@ -80,6 +97,8 @@ struct Runtime {
     // shadow-only entries itself), so culled actors must stay in the batch for their shadows.
     std::atomic<bool> vibrantVisuals{false};
     std::atomic<int> inFlight{0};
+    std::atomic<FramePhase> phase{FramePhase::Other};
+    std::atomic<std::uint32_t> phaseThread{0}; // Win32 id of the thread that sets `phase`
     Counters counters;
 };
 

@@ -1,4 +1,5 @@
 #include "mod/SamplingProfiler.hpp"
+#include "mod/Runtime.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -34,6 +35,7 @@ struct Module {
     RUNTIME_FUNCTION const* functions = nullptr;
     std::size_t count = 0;
     std::wstring name;
+    bool system = false; // under the Windows directory (OS, D3D, GPU driver)
 };
 
 std::vector<Module> loadModules() {
@@ -59,6 +61,10 @@ std::vector<Module> loadModules() {
         wchar_t path[MAX_PATH];
         if (GetModuleFileNameW(handles[i], path, MAX_PATH)) {
             std::wstring full = path;
+            wchar_t windows[MAX_PATH];
+            UINT const wlen = GetWindowsDirectoryW(windows, MAX_PATH);
+            m.system = wlen > 0 && wlen < MAX_PATH && full.size() > wlen && _wcsnicmp(full.c_str(), windows, wlen) == 0
+                       && (full[wlen] == L'\\' || full[wlen] == L'/');
             auto const slash = full.find_last_of(L"\\/");
             m.name = slash == std::wstring::npos ? full : full.substr(slash + 1);
         }
@@ -94,6 +100,7 @@ RUNTIME_FUNCTION const* functionFor(Module const& m, std::uintptr_t pc) {
 struct Sample {
     std::uint8_t thread = 0;
     std::uint8_t depth = 0;
+    FramePhase phase = FramePhase::Count; // Count: not the game thread
     std::uintptr_t pcs[kMaxDepth];
 };
 
@@ -295,6 +302,132 @@ private:
     std::unordered_map<std::uintptr_t, std::string> mMap;
 };
 
+std::string utf8(std::wstring const& w) {
+    std::string s;
+    int const size = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (size > 1) {
+        s.resize(static_cast<std::size_t>(size - 1));
+        WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, s.data(), size, nullptr, nullptr);
+    }
+    return s;
+}
+
+// Game thread, split by the frame section it was in (set by the timing hooks). For each section:
+//  - owner: the first non-Windows module from the leaf up, i.e. whose code (or whose calls into
+//    Windows, D3D or the GPU driver) the time went to. A mod's hook that calls back into the game
+//    counts as the game for that part.
+//  - leaf module: where the CPU actually was (shows driver / D3D time).
+//  - mods on the stack: every non-game, non-Windows module anywhere on the stack. Strontium's own
+//    timing hooks sit on most stacks, so its figure there is not its cost.
+void writePhaseReport(std::ofstream& out, ProfileResult& result, std::vector<Sample> const& samples,
+                      std::vector<Module> const& modules, Symbolizer& symbols) {
+    constexpr std::size_t kPhases = static_cast<std::size_t>(FramePhase::Count);
+    auto const exe = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    struct PhaseCounts {
+        std::uint64_t samples = 0;
+        std::map<std::string, std::uint64_t> owner, leaf, onStack;
+        std::unordered_map<std::uintptr_t, std::uint64_t> exclusive, inclusive;
+    };
+    std::array<PhaseCounts, kPhases> phases;
+    std::uint64_t total = 0;
+    auto moduleName = [&](Module const* m) {
+        return m ? (m->base == exe ? std::string("game") : utf8(m->name)) : std::string("unknown code");
+    };
+    for (auto const& s : samples) {
+        if (s.phase == FramePhase::Count) continue;
+        ++total;
+        auto& p = phases[static_cast<std::size_t>(s.phase)];
+        ++p.samples;
+        ++p.leaf[moduleName(moduleFor(modules, s.pcs[0]))];
+        Module const* owner = nullptr;
+        for (int d = 0; d < s.depth && !owner; ++d) {
+            Module const* m = moduleFor(modules, s.pcs[d]);
+            if (m && !m->system) owner = m;
+        }
+        ++p.owner[owner ? moduleName(owner) : std::string("Windows/driver only")];
+        std::vector<Module const*> seen;
+        std::uintptr_t starts[kMaxDepth];
+        for (int d = 0; d < s.depth; ++d) {
+            starts[d] = symbols.functionStart(s.pcs[d]);
+            Module const* m = moduleFor(modules, s.pcs[d]);
+            if (m && !m->system && m->base != exe && std::find(seen.begin(), seen.end(), m) == seen.end()) {
+                seen.push_back(m);
+                ++p.onStack[moduleName(m)];
+            }
+            bool dup = false;
+            for (int e = 0; e < d && !dup; ++e) dup = starts[e] == starts[d];
+            if (!dup) ++p.inclusive[starts[d]];
+        }
+        ++p.exclusive[starts[0]];
+    }
+    if (total == 0) {
+        out << "\n== Game thread by frame section ==\nNo samples were tagged (the game thread was not sampled).\n";
+        return;
+    }
+    char line[2048];
+    out << "\n== Game thread by frame section (" << total << " samples; % of the game thread) ==\n";
+    auto sortedMap = [](std::map<std::string, std::uint64_t> const& m) {
+        std::vector<std::pair<std::string, std::uint64_t>> v(m.begin(), m.end());
+        std::sort(v.begin(), v.end(), [](auto const& a, auto const& b) { return a.second > b.second; });
+        return v;
+    };
+    auto topFns = [](std::unordered_map<std::uintptr_t, std::uint64_t> const& map, std::size_t n) {
+        std::vector<std::pair<std::uintptr_t, std::uint64_t>> v(map.begin(), map.end());
+        std::sort(v.begin(), v.end(), [](auto const& a, auto const& b) { return a.second > b.second; });
+        if (v.size() > n) v.resize(n);
+        return v;
+    };
+    std::vector<std::size_t> order(kPhases);
+    for (std::size_t i = 0; i < kPhases; ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return phases[a].samples > phases[b].samples; });
+    std::string sectionSummary = "Game thread:";
+    for (std::size_t i : order) {
+        auto const& p = phases[i];
+        if (p.samples == 0) continue;
+        double const share = 100.0 * p.samples / total;
+        std::snprintf(line, sizeof line, " %s %.0f%%", kFramePhaseNames[i], share);
+        sectionSummary += line;
+        std::snprintf(line, sizeof line, "\n### %s: %.1f%% (%llu samples)\n", kFramePhaseNames[i], share,
+                      static_cast<unsigned long long>(p.samples));
+        out << line;
+        auto section = [&](char const* title, std::map<std::string, std::uint64_t> const& m, std::size_t n) {
+            out << "  " << title << ":";
+            std::size_t k = 0;
+            for (auto const& [name, count] : sortedMap(m)) {
+                if (k++ == n) break;
+                std::snprintf(line, sizeof line, " %s %.1f%%,", name.c_str(), 100.0 * count / p.samples);
+                out << line;
+            }
+            out << "\n";
+        };
+        section("owner (% of this section)", p.owner, 10);
+        section("leaf module", p.leaf, 10);
+        section("mods on the stack", p.onStack, 12);
+        out << "  -- self time (% of this section) --\n";
+        for (auto const& [fn, n] : topFns(p.exclusive, 15)) {
+            std::snprintf(line, sizeof line, "  %6.2f%%  %s\n", 100.0 * n / p.samples, symbols.name(fn).c_str());
+            out << line;
+        }
+        out << "  -- inclusive (% of this section) --\n";
+        for (auto const& [fn, n] : topFns(p.inclusive, 25)) {
+            std::snprintf(line, sizeof line, "  %6.2f%%  %s\n", 100.0 * n / p.samples, symbols.name(fn).c_str());
+            out << line;
+        }
+        auto const phase = static_cast<FramePhase>(i);
+        if (phase == FramePhase::EndFrame || phase == FramePhase::Ui) {
+            std::string summary = std::string(kFramePhaseNames[i]) + " by owner:";
+            std::size_t k = 0;
+            for (auto const& [name, count] : sortedMap(p.owner)) {
+                if (k++ == 4) break;
+                std::snprintf(line, sizeof line, " %s %.0f%%", name.c_str(), 100.0 * count / p.samples);
+                summary += line;
+            }
+            result.summary.push_back(summary);
+        }
+    }
+    result.summary.push_back(sectionSummary);
+}
+
 } // namespace
 
 ProfileResult runSamplingProfile(double seconds, std::filesystem::path const& outputDir,
@@ -334,6 +467,7 @@ ProfileResult runSamplingProfile(double seconds, std::filesystem::path const& ou
     }
 
     // 2. Sample.
+    DWORD const gameThreadId = runtime().phaseThread.load(std::memory_order_relaxed);
     std::size_t const capacity = static_cast<std::size_t>(seconds * 1100) * std::max<std::size_t>(1, threads.size());
     std::vector<Sample> samples;
     samples.reserve(capacity);
@@ -351,6 +485,8 @@ ProfileResult runSamplingProfile(double seconds, std::filesystem::path const& ou
             context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
             Sample& s = samples.emplace_back(); // capacity reserved: no allocation while suspended
             s.thread = static_cast<std::uint8_t>(i);
+            // Read while the thread is suspended, so it matches the stack below.
+            if (threads[i].id == gameThreadId) s.phase = runtime().phase.load(std::memory_order_relaxed);
             s.depth = GetThreadContext(h, &context) ? static_cast<std::uint8_t>(walkStack(context, modules, s.pcs)) : 0;
             ResumeThread(h);
             if (s.depth == 0) samples.pop_back();
@@ -491,6 +627,7 @@ ProfileResult runSamplingProfile(double seconds, std::filesystem::path const& ou
             }
         }
     }
+    writePhaseReport(out, result, samples, modules, symbols);
     return result;
 }
 

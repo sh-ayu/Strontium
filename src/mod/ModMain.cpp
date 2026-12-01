@@ -132,6 +132,7 @@ private:
     bool mQueueProblemLogged = false;
     std::optional<Clock::time_point> mStatsDueAt; // guarded by mMutex
     bool mUiProfileRequest = false;                // guarded by mMutex
+    bool mLogStats = false;                        // guarded by mMutex: next statistics also go to the log
     std::jthread mSampler;                         // /stro sample worker
     std::atomic<bool> mSamplerBusy{false};
     std::optional<Clock::time_point> mUiProfileStartAt, mUiProfileEndAt; // game thread only
@@ -330,6 +331,7 @@ void Mod::queueMessage(std::string message) {
 void Mod::afterFrame() {
     auto& rt = runtime();
     rt.gameThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    rt.phaseThread.store(static_cast<std::uint32_t>(currentThreadId()), std::memory_order_relaxed);
     auto const frame = rt.frame.fetch_add(1, std::memory_order_relaxed) + 1;
 
     Actor const* local = nullptr;
@@ -411,6 +413,7 @@ void Mod::afterFrame() {
         s.renderFrameNs = c.renderFrameNs.take();
         s.uiRenderNs = c.uiRenderNs.take();
         s.endFrameNs = c.endFrameNs.take();
+        s.endFrameInnerNs = c.endFrameInnerNs.take();
         s.levelRenderNs = c.levelRenderNs.take();
         s.preRenderNs = c.preRenderNs.take();
         s.skyNs = c.skyNs.take();
@@ -476,6 +479,7 @@ void Mod::afterFrame() {
             std::lock_guard lock(mMutex);
             request = std::exchange(mUiProfileRequest, false);
         }
+        if (request && (uiProfileRunning() || mUiProfileStartAt)) queueMessage("UI listener timing is already running; its result covers this request.");
         if (request && !uiProfileRunning() && !mUiProfileStartAt) mUiProfileStartAt = now + 2s;
         if (mUiProfileStartAt && now >= *mUiProfileStartAt) {
             mUiProfileStartAt.reset();
@@ -502,7 +506,15 @@ void Mod::afterFrame() {
         }
     }
     if (statsDue) {
-        for (auto& line : statsText()) queueMessage(std::move(line));
+        bool log;
+        {
+            std::lock_guard lock(mMutex);
+            log = std::exchange(mLogStats, false);
+        }
+        for (auto& line : statsText()) {
+            if (log) logger().info("Stats: {}", line);
+            queueMessage(std::move(line));
+        }
     }
 
     std::deque<std::string> messages;
@@ -580,8 +592,12 @@ std::vector<std::string> Mod::statsText() {
                     s.seconds * 1000.0 / f, s.updateNs / 1e6 / f, s.worldPassNs / 1e6 / f, s.queueBuildNs / 1e6 / f,
                     std::max(0.0, (s.updateNs - std::min(s.updateNs, s.worldPassNs + s.queueBuildNs)) / 1e6 / f),
                     std::max(0.0, s.seconds * 1000.0 / f - s.updateNs / 1e6 / f), s.queueCarried / f),
-        fmt::format("Inside: client logic {:.2f} ms | render frame {:.2f} ms (UI screens {:.2f}) | end frame {:.2f} ms",
-                    s.clientUpdateNs / 1e6 / f, s.renderFrameNs / 1e6 / f, s.uiRenderNs / 1e6 / f, s.endFrameNs / 1e6 / f),
+        fmt::format("Inside: client logic {:.2f} ms | render frame {:.2f} ms (UI screens {:.2f}) | end frame {:.2f} ms{}",
+                    s.clientUpdateNs / 1e6 / f, s.renderFrameNs / 1e6 / f, s.uiRenderNs / 1e6 / f, s.endFrameNs / 1e6 / f,
+                    // No inner timing (its hook did not install): no split rather than a wrong one.
+                    s.endFrameInnerNs == 0 ? std::string()
+                                           : fmt::format(" (game {:.2f}, other mods {:.2f})", s.endFrameInnerNs / 1e6 / f,
+                                                         std::max(0.0, (s.endFrameNs - std::min(s.endFrameNs, s.endFrameInnerNs)) / 1e6 / f))),
         fmt::format("Game: update graphics {:.2f} ms | level pre-render {:.2f} ms | render level {:.2f} ms (world view {:.2f}, sky {:.2f})",
                     s.updateGraphicsNs / 1e6 / f, s.preRenderNs / 1e6 / f, s.levelRenderNs / 1e6 / f,
                     s.worldPassNs / 1e6 / f, s.skyNs / 1e6 / f),
@@ -645,23 +661,37 @@ bool Mod::handlePacket(Packet const& packet) {
         lines.push_back("Close the chat. Statistics for normal play follow in 3 s.");
         break;
     }
+    case CommandKind::Diagnose:
     case CommandKind::Sample: {
+        bool const diagnose = command.kind == CommandKind::Diagnose;
         if (mSamplerBusy.exchange(true)) {
             lines.push_back("A sampling run is already in progress.");
             break;
         }
+        if (diagnose) {
+            // Everything in one go: statistics (before sampling starts), UI listener timing and a
+            // sampling profile with the game thread split by frame section. All of it is logged.
+            std::lock_guard lock(mMutex);
+            mStatsDueAt = Clock::now() + 2s;
+            mUiProfileRequest = true;
+            mLogStats = true;
+        }
         if (mSampler.joinable()) mSampler.join();
         auto const dir = mSelf->getModDir() / "profiles";
         double const seconds = command.seconds;
-        mSampler = std::jthread([this, dir, seconds](std::stop_token stop) {
+        int const waitTenths = diagnose ? 30 : 20; // diagnose: statistics are taken first, at 2 s
+        mSampler = std::jthread([this, dir, seconds, waitTenths](std::stop_token stop) {
             try {
-                // Give the player 2 s to close the chat.
-                for (int i = 0; i < 20 && !stop.stop_requested(); ++i) std::this_thread::sleep_for(100ms);
+                // Give the player time to close the chat.
+                for (int i = 0; i < waitTenths && !stop.stop_requested(); ++i) std::this_thread::sleep_for(100ms);
                 if (!stop.stop_requested()) {
                     logger().info("Sampling profile started ({} s)", seconds);
                     auto result = runSamplingProfile(seconds, dir, [&] { return stop.stop_requested(); });
                     logger().info("Sampling profile written to {}", result.reportPath.string());
-                    for (auto& line : result.summary) queueMessage(std::move(line));
+                    for (auto& line : result.summary) {
+                        logger().info("Profile: {}", line);
+                        queueMessage(std::move(line));
+                    }
                     queueMessage("Profile saved: " + result.reportPath.filename().string());
                 }
             } catch (std::exception const& error) {
@@ -670,8 +700,14 @@ bool Mod::handlePacket(Packet const& packet) {
             }
             mSamplerBusy.store(false);
         });
-        lines.push_back(fmt::format("Close the chat. Sampling starts in 2 s and runs {} s (the game may stutter slightly).",
-                                    command.seconds));
+        if (diagnose) {
+            lines.push_back(fmt::format("Close the chat and keep playing normally. Statistics at 2 s, UI timing 2-7 s, "
+                                        "sampling 3-{} s. Results go to the chat and the log.",
+                                        3 + command.seconds));
+        } else {
+            lines.push_back(fmt::format("Close the chat. Sampling starts in 2 s and runs {} s (the game may stutter slightly).",
+                                        command.seconds));
+        }
         break;
     }
     case CommandKind::Symbols: {
@@ -733,7 +769,7 @@ bool Mod::handlePacket(Packet const& packet) {
         lines.push_back("Benchmark cancelled.");
         break;
     case CommandKind::Help:
-        lines.push_back("/stro [status | on | off | toggle | reload | stats | uiprofile | sample [3-30] | bench [5-60 | stop] | help]");
+        lines.push_back("/stro [status | on | off | toggle | reload | stats | uiprofile | sample [3-30] | diagnose [3-30] | bench [5-60 | stop] | help]");
         break;
     case CommandKind::Invalid: lines.push_back(command.error); break;
     }
