@@ -6,6 +6,16 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <utility>
+
+#if defined(_MSC_VER)
+#define SR_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define SR_NOINLINE __attribute__((noinline))
+#else
+#define SR_NOINLINE
+#endif
 
 namespace sr {
 
@@ -22,8 +32,92 @@ struct Cell {
     friend bool operator==(Cell const&, Cell const&) = default;
 };
 
+namespace detail {
+
+// Exact std::floor(v) -> int without a CRT floor() call when |v| fits in 32-bit int.
+inline int floorToInt(double v) {
+    if (std::abs(v) < 2147483647.0) {
+        int const i = static_cast<int>(v);
+        return i - static_cast<int>(v < static_cast<double>(i));
+    }
+    return static_cast<int>(std::floor(v));
+}
+
+// Fast variant when |v| < 1e9 is already validated.
+inline int floorToIntUnchecked(double v) {
+    int const i = static_cast<int>(v);
+    return i - static_cast<int>(v < static_cast<double>(i));
+}
+
+// Capped at 2^20: any count above kMaxBoxSamples makes the box "too large to sample" anyway, and
+// the cap keeps n + 1 and the per-face products far from int overflow (huge or broken boxes).
+inline int ceilSteps(double span, double spacing) {
+    constexpr int kCap = 1 << 20;
+    double const q = span / spacing;
+    if (q <= 1.0) return 1;
+    if (!(q < static_cast<double>(kCap))) return kCap; // also catches NaN
+    int const i = static_cast<int>(q);
+    return i + static_cast<int>(q > static_cast<double>(i));
+}
+
+struct PreparedOrigin {
+    double x, y, z;
+    int cx, cy, cz;
+    double fracPosX, fracNegX;
+    double fracPosY, fracNegY;
+    double fracPosZ, fracNegZ;
+};
+
+inline PreparedOrigin prepareOrigin(Vec3d const& from) {
+    int const cx = floorToInt(from.x);
+    int const cy = floorToInt(from.y);
+    int const cz = floorToInt(from.z);
+    double const fx = (std::abs(from.x) < 2147483647.0) ? static_cast<double>(cx) : std::floor(from.x);
+    double const fy = (std::abs(from.y) < 2147483647.0) ? static_cast<double>(cy) : std::floor(from.y);
+    double const fz = (std::abs(from.z) < 2147483647.0) ? static_cast<double>(cz) : std::floor(from.z);
+    return {
+        from.x,
+        from.y,
+        from.z,
+        cx,
+        cy,
+        cz,
+        fx + 1.0 - from.x,
+        from.x - fx,
+        fy + 1.0 - from.y,
+        from.y - fy,
+        fz + 1.0 - from.z,
+        from.z - fz,
+    };
+}
+
+inline PreparedOrigin prepareOriginUnchecked(Vec3d const& from) {
+    int const cx = floorToIntUnchecked(from.x);
+    int const cy = floorToIntUnchecked(from.y);
+    int const cz = floorToIntUnchecked(from.z);
+    double const fx = static_cast<double>(cx);
+    double const fy = static_cast<double>(cy);
+    double const fz = static_cast<double>(cz);
+    return {
+        from.x,
+        from.y,
+        from.z,
+        cx,
+        cy,
+        cz,
+        fx + 1.0 - from.x,
+        from.x - fx,
+        fy + 1.0 - from.y,
+        from.y - fy,
+        fz + 1.0 - from.z,
+        from.z - fz,
+    };
+}
+
+} // namespace detail
+
 inline Cell cellOf(Vec3d const& p) {
-    return {static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y)), static_cast<int>(std::floor(p.z))};
+    return {detail::floorToInt(p.x), detail::floorToInt(p.y), detail::floorToInt(p.z)};
 }
 
 enum class RayResult { Clear, Blocked, OutOfBudget };
@@ -37,89 +131,257 @@ public:
 
     // Starts a new frame: every slot becomes stale without touching the table.
     void reset() {
-        if (++mStamp == 0) {
-            for (auto& slot : mSlots) slot.stamp = 0;
-            mStamp = 1;
+        mStamp += 2u;
+        if (mStamp == 0u) {
+            for (auto& slot : mSlots) slot.stampVal = 0u;
+            mStamp = 2u;
         }
     }
 
     template <class Lookup>
     bool get(int x, int y, int z, Lookup&& lookup, bool& miss) {
-        auto const h = (static_cast<std::uint32_t>(x) * 73856093u) ^ (static_cast<std::uint32_t>(y) * 19349663u) ^
+        auto const h = (static_cast<std::uint32_t>(x) * 73856093u) ^
+                       (static_cast<std::uint32_t>(y) * 19349663u) ^
                        (static_cast<std::uint32_t>(z) * 83492791u);
-        auto& slot = mSlots[h & (kSize - 1)];
-        if (slot.stamp == mStamp && slot.x == x && slot.y == y && slot.z == z) {
+        auto& slot = mSlots[h & (kSize - 1u)];
+        std::uint32_t const sv = slot.stampVal ^ mStamp;
+        if (sv <= 1u && slot.x == x && slot.y == y && slot.z == z) [[likely]] {
             miss = false;
-            return slot.value;
+            return sv != 0u;
         }
         miss = true;
-        bool const value = lookup(x, y, z);
-        slot = {x, y, z, mStamp, value};
-        return value;
+        return fill(slot, x, y, z, lookup);
     }
 
 private:
+    // 16-byte slot (4 slots per 64B cache line, zero cache-line straddling, 512 KB total).
+    // stampVal packs even frame stamp in bits 1..31 and occluder bit in bit 0.
     struct Slot {
         int x = 0, y = 0, z = 0;
-        std::uint32_t stamp = 0;
-        bool value = false;
+        std::uint32_t stampVal = 0;
     };
-    std::array<Slot, kSize> mSlots{};
-    std::uint32_t mStamp = 1;
+
+    template <class Lookup>
+    SR_NOINLINE bool fill(Slot& slot, int x, int y, int z, Lookup&& lookup) {
+        bool const value = lookup(x, y, z);
+        slot = {x, y, z, mStamp | static_cast<std::uint32_t>(value)};
+        return value;
+    }
+
+    std::uint32_t mStamp = 2u;
+    alignas(64) std::array<Slot, kSize> mSlots{};
 };
+
+namespace detail {
+
+// Degenerate/subnormal fallback preserving exact IEEE-754 non-finite semantics.
+template <class IsOccluder>
+SR_NOINLINE RayResult castRayFallback(
+    int cx,
+    int cy,
+    int cz,
+    int ex,
+    int ey,
+    int ez,
+    int sx,
+    int sy,
+    int sz,
+    double tx,
+    double ty,
+    double tz,
+    double ddx,
+    double ddy,
+    double ddz,
+    IsOccluder&& isOccluder,
+    int& budget
+) {
+    constexpr double kInf = std::numeric_limits<double>::infinity();
+    constexpr double kTie = 1e-9;
+    int rem = budget;
+    while (cx != ex || cy != ey || cz != ez) {
+        double const t = std::min(tx, std::min(ty, tz));
+        if (!std::isfinite(t)) break;
+        double const thresh = t + kTie;
+        if (tx <= thresh) {
+            cx += sx;
+            tx += ddx;
+            if (cx == ex) tx = kInf;
+        }
+        if (ty <= thresh) {
+            cy += sy;
+            ty += ddy;
+            if (cy == ey) ty = kInf;
+        }
+        if (tz <= thresh) {
+            cz += sz;
+            tz += ddz;
+            if (cz == ez) tz = kInf;
+        }
+        if (cx == ex && cy == ey && cz == ez) {
+            budget = rem;
+            return RayResult::Clear;
+        }
+        if (rem <= 0) {
+            budget = rem;
+            return RayResult::OutOfBudget;
+        }
+        --rem;
+        if (isOccluder(cx, cy, cz)) {
+            budget = rem;
+            return RayResult::Blocked;
+        }
+    }
+    budget = rem;
+    return RayResult::Clear;
+}
+
+template <class IsOccluder>
+RayResult castRayCore(
+    PreparedOrigin const& o,
+    Vec3d const& to,
+    int ex,
+    int ey,
+    int ez,
+    IsOccluder&& isOccluder,
+    int& budget
+) {
+    int cx = o.cx, cy = o.cy, cz = o.cz;
+    if (cx == ex && cy == ey && cz == ez) return RayResult::Clear;
+
+    constexpr double kInf = std::numeric_limits<double>::infinity();
+    constexpr double kTie = 1e-9;
+
+    int sx = 0, sy = 0, sz = 0;
+    double tx = kInf, ty = kInf, tz = kInf;
+    double ddx = kInf, ddy = kInf, ddz = kInf;
+    bool fast = true;
+
+    if (cx != ex) {
+        double const dx = to.x - o.x;
+        if (dx > 0.0) {
+            sx = 1;
+            ddx = 1.0 / dx;
+            tx = o.fracPosX * ddx;
+        } else if (dx < 0.0) {
+            sx = -1;
+            ddx = -1.0 / dx;
+            tx = o.fracNegX * ddx;
+        }
+        if (!(tx < 1e150 && ddx < 1e150)) fast = false;
+    }
+    if (cy != ey) {
+        double const dy = to.y - o.y;
+        if (dy > 0.0) {
+            sy = 1;
+            ddy = 1.0 / dy;
+            ty = o.fracPosY * ddy;
+        } else if (dy < 0.0) {
+            sy = -1;
+            ddy = -1.0 / dy;
+            ty = o.fracNegY * ddy;
+        }
+        if (!(ty < 1e150 && ddy < 1e150)) fast = false;
+    }
+    if (cz != ez) {
+        double const dz = to.z - o.z;
+        if (dz > 0.0) {
+            sz = 1;
+            ddz = 1.0 / dz;
+            tz = o.fracPosZ * ddz;
+        } else if (dz < 0.0) {
+            sz = -1;
+            ddz = -1.0 / dz;
+            tz = o.fracNegZ * ddz;
+        }
+        if (!(tz < 1e150 && ddz < 1e150)) fast = false;
+    }
+
+    if (!fast) [[unlikely]] {
+        return castRayFallback(cx, cy, cz, ex, ey, ez, sx, sy, sz, tx, ty, tz, ddx, ddy, ddz, isOccluder, budget);
+    }
+
+    int rem = budget;
+    for (;;) {
+        double const minYZ = (ty < tz) ? ty : tz;
+        if (tx + kTie < minYZ) {
+            cx += sx;
+            tx += ddx;
+            if (cx == ex) [[unlikely]] {
+                tx = kInf;
+                if (cy == ey && cz == ez) {
+                    budget = rem;
+                    return RayResult::Clear;
+                }
+            }
+        } else if (tz + kTie < ((tx < ty) ? tx : ty)) {
+            cz += sz;
+            tz += ddz;
+            if (cz == ez) [[unlikely]] {
+                tz = kInf;
+                if (cx == ex && cy == ey) {
+                    budget = rem;
+                    return RayResult::Clear;
+                }
+            }
+        } else if (ty + kTie < ((tx < tz) ? tx : tz)) {
+            cy += sy;
+            ty += ddy;
+            if (cy == ey) [[unlikely]] {
+                ty = kInf;
+                if (cx == ex && cz == ez) {
+                    budget = rem;
+                    return RayResult::Clear;
+                }
+            }
+        } else [[unlikely]] {
+            double const thresh = ((tx < minYZ) ? tx : minYZ) + kTie;
+            if (tx <= thresh) {
+                cx += sx;
+                tx += ddx;
+                if (cx == ex) tx = kInf;
+            }
+            if (ty <= thresh) {
+                cy += sy;
+                ty += ddy;
+                if (cy == ey) ty = kInf;
+            }
+            if (tz <= thresh) {
+                cz += sz;
+                tz += ddz;
+                if (cz == ez) tz = kInf;
+            }
+            if (cx == ex && cy == ey && cz == ez) {
+                budget = rem;
+                return RayResult::Clear;
+            }
+        }
+
+        if (rem <= 0) [[unlikely]] {
+            budget = rem;
+            return RayResult::OutOfBudget;
+        }
+        --rem;
+        if (isOccluder(cx, cy, cz)) {
+            budget = rem;
+            return RayResult::Blocked;
+        }
+    }
+}
+
+} // namespace detail
 
 // Walks the grid cells between `from` and `to` (Amanatides & Woo). The cells holding the two end
 // points are not tested: the camera may sit inside a block in third person, and the target's own
 // cell is the thing we are looking at. `budget` is decremented once per tested cell.
+// Note: the budget is kept in a local and written back on return, so an isOccluder callback that
+// reads `budget` sees the value from before the call. Strontium's callbacks never read it.
 template <class IsOccluder>
 RayResult castRay(Vec3d const& from, Vec3d const& to, IsOccluder&& isOccluder, int& budget) {
-    Cell cell = cellOf(from);
-    Cell const end = cellOf(to);
-    double const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
-
-    auto axis = [](double origin, double delta, int& step, double& tMax, double& tDelta) {
-        if (delta > 0) {
-            step = 1;
-            tDelta = 1.0 / delta;
-            tMax = (std::floor(origin) + 1.0 - origin) * tDelta;
-        } else if (delta < 0) {
-            step = -1;
-            tDelta = -1.0 / delta;
-            tMax = (origin - std::floor(origin)) * tDelta;
-        } else {
-            step = 0;
-            tDelta = INFINITY;
-            tMax = INFINITY;
-        }
-    };
-    int sx, sy, sz;
-    double tx, ty, tz, ddx, ddy, ddz;
-    axis(from.x, dx, sx, tx, ddx);
-    axis(from.y, dy, sy, ty, ddy);
-    axis(from.z, dz, sz, tz, ddz);
-
-    // Each axis stops at the end cell. When the ray crosses two or three cell boundaries at the
-    // same point it only touches the cells in between at an edge or corner, so all of those axes
-    // advance together and the touched cells are not tested (biased towards "visible").
-    auto settle = [](int c, int e, double& t) {
-        if (c == e) t = INFINITY;
-    };
-    settle(cell.x, end.x, tx);
-    settle(cell.y, end.y, ty);
-    settle(cell.z, end.z, tz);
-    constexpr double tie = 1e-9;
-    while (!(cell == end)) {
-        double const t = std::min(tx, std::min(ty, tz));
-        if (!std::isfinite(t)) break;
-        if (tx <= t + tie) cell.x += sx, tx += ddx, settle(cell.x, end.x, tx);
-        if (ty <= t + tie) cell.y += sy, ty += ddy, settle(cell.y, end.y, ty);
-        if (tz <= t + tie) cell.z += sz, tz += ddz, settle(cell.z, end.z, tz);
-        if (cell == end) return RayResult::Clear;
-        if (budget <= 0) return RayResult::OutOfBudget;
-        --budget;
-        if (isOccluder(cell.x, cell.y, cell.z)) return RayResult::Blocked;
-    }
-    return RayResult::Clear;
+    auto const origin = detail::prepareOrigin(from);
+    int const ex = detail::floorToInt(to.x);
+    int const ey = detail::floorToInt(to.y);
+    int const ez = detail::floorToInt(to.z);
+    return detail::castRayCore(origin, to, ex, ey, ez, isOccluder, budget);
 }
 
 enum class Visibility { Visible, Hidden, Unknown };
@@ -139,56 +401,120 @@ Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, in
     }
     // Cell coordinates are ints; anything near that range (broken positions) is simply drawn.
     constexpr double limit = 1e9;
-    for (double v : {eye.x, eye.y, eye.z, box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z}) {
-        if (!(std::abs(v) < limit)) return Visibility::Visible;
+    if (!(std::abs(eye.x) < limit && std::abs(eye.y) < limit && std::abs(eye.z) < limit &&
+          std::abs(box.min.x) < limit && std::abs(box.min.y) < limit && std::abs(box.min.z) < limit &&
+          std::abs(box.max.x) < limit && std::abs(box.max.y) < limit && std::abs(box.max.z) < limit)) {
+        return Visibility::Visible;
     }
+
     constexpr double inset = 0.05;
     constexpr double spacing = 0.9;
     double const lo[3] = {box.min.x + inset, box.min.y + inset, box.min.z + inset};
     double const hi[3] = {box.max.x - inset, box.max.y - inset, box.max.z - inset};
+    double const span[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
     double const e[3] = {eye.x, eye.y, eye.z};
     double const bmin[3] = {box.min.x, box.min.y, box.min.z};
     double const bmax[3] = {box.max.x, box.max.y, box.max.z};
-    auto steps = [&](int a) { return std::max(1, static_cast<int>(std::ceil((hi[a] - lo[a]) / spacing))); };
-    int const n[3] = {steps(0), steps(1), steps(2)};
+    int const n[3] = {
+        detail::ceilSteps(span[0], spacing),
+        detail::ceilSteps(span[1], spacing),
+        detail::ceilSteps(span[2], spacing),
+    };
 
-    std::array<Vec3d, kMaxBoxSamples> points;
-    int count = 0;
+    bool active[3];
+    double faces[3];
+    std::int64_t total = 0;
     for (int axis = 0; axis < 3; ++axis) {
-        double face;
-        if (e[axis] < bmin[axis]) face = lo[axis];
-        else if (e[axis] > bmax[axis]) face = hi[axis];
-        else continue;
-        int const u = (axis + 1) % 3, v = (axis + 2) % 3;
-        for (int i = 0; i <= n[u]; ++i) {
-            for (int j = 0; j <= n[v]; ++j) {
-                if (count == kMaxBoxSamples) return Visibility::Visible;
-                double c[3];
-                c[axis] = face;
-                c[u] = lo[u] + (hi[u] - lo[u]) * i / n[u];
-                c[v] = lo[v] + (hi[v] - lo[v]) * j / n[v];
-                points[count++] = {c[0], c[1], c[2]};
+        if (e[axis] < bmin[axis]) {
+            active[axis] = true;
+            faces[axis] = lo[axis];
+        } else if (e[axis] > bmax[axis]) {
+            active[axis] = true;
+            faces[axis] = hi[axis];
+        } else {
+            active[axis] = false;
+            faces[axis] = 0.0;
+            continue;
+        }
+        int const u = (axis + 1) % 3;
+        int const v = (axis + 2) % 3;
+        total += static_cast<std::int64_t>(n[u] + 1) * static_cast<std::int64_t>(n[v] + 1);
+        if (total > kMaxBoxSamples) return Visibility::Visible;
+    }
+    if (total == 0) return Visibility::Visible;
+
+    // Uninitialized POD buffer (< 4 KB stack frame, avoids zero-init and __chkstk).
+    struct RawVec3 {
+        double x, y, z;
+    };
+    RawVec3 points[kMaxBoxSamples];
+
+    double const centre[3] = {
+        (box.min.x + box.max.x) * 0.5,
+        (box.min.y + box.max.y) * 0.5,
+        (box.min.z + box.max.z) * 0.5,
+    };
+
+    int count = 0;
+    int bestIdx = 0;
+    double bestDistSq = std::numeric_limits<double>::infinity();
+
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!active[axis]) continue;
+        int const u = (axis + 1) % 3;
+        int const v = (axis + 2) % 3;
+
+        double const face = faces[axis];
+        double const df = face - centre[axis];
+        double const dfSq = df * df;
+
+        int const nu = n[u];
+        int const nv = n[v];
+        double const loU = lo[u], spanU = span[u], cU = centre[u];
+        double const loV = lo[v], spanV = span[v], cV = centre[v];
+
+        for (int i = 0; i <= nu; ++i) {
+            double const cu = loU + spanU * i / nu;
+            double const du = cu - cU;
+            double const duSq = du * du;
+            for (int j = 0; j <= nv; ++j) {
+                double const cv = loV + spanV * j / nv;
+                double const dv = cv - cV;
+                double const dvSq = dv * dv;
+                double distSq;
+                if (axis == 0) {
+                    points[count] = {face, cu, cv};
+                    distSq = (dfSq + duSq) + dvSq;
+                } else if (axis == 1) {
+                    points[count] = {cv, face, cu};
+                    distSq = (dvSq + dfSq) + duSq;
+                } else {
+                    points[count] = {cu, cv, face};
+                    distSq = (duSq + dvSq) + dfSq;
+                }
+                if (count == 0 || distSq < bestDistSq) {
+                    bestDistSq = distSq;
+                    bestIdx = count;
+                }
+                ++count;
             }
         }
     }
-    // Test the point nearest the box centre first: it is the most likely to be clear.
-    Vec3d const centre{(box.min.x + box.max.x) * 0.5, (box.min.y + box.max.y) * 0.5, (box.min.z + box.max.z) * 0.5};
-    auto nearest = std::min_element(points.begin(), points.begin() + count, [&](Vec3d const& a, Vec3d const& b) {
-        auto d = [&](Vec3d const& p) {
-            return (p.x - centre.x) * (p.x - centre.x) + (p.y - centre.y) * (p.y - centre.y) +
-                   (p.z - centre.z) * (p.z - centre.z);
-        };
-        return d(a) < d(b);
-    });
-    if (count > 0) std::iter_swap(points.begin(), nearest);
+
+    if (bestIdx != 0) std::swap(points[0], points[bestIdx]);
+
+    auto const origin = detail::prepareOriginUnchecked(eye);
     for (int k = 0; k < count; ++k) {
-        switch (castRay(eye, points[k], isOccluder, budget)) {
+        auto const& p = points[k];
+        int const ex = detail::floorToIntUnchecked(p.x);
+        int const ey = detail::floorToIntUnchecked(p.y);
+        int const ez = detail::floorToIntUnchecked(p.z);
+        switch (detail::castRayCore(origin, Vec3d{p.x, p.y, p.z}, ex, ey, ez, isOccluder, budget)) {
         case RayResult::Clear: return Visibility::Visible;
         case RayResult::OutOfBudget: return Visibility::Unknown;
         case RayResult::Blocked: break;
         }
     }
-    if (count == 0) return Visibility::Visible;
     return Visibility::Hidden;
 }
 
@@ -207,3 +533,5 @@ inline double distanceSq(Vec3d const& p, Box const& box) {
 }
 
 } // namespace sr
+
+#undef SR_NOINLINE

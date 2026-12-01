@@ -6,10 +6,16 @@
 #include "core/Culling.hpp"
 #include "core/Occlusion.hpp"
 
+#include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <limits>
+#include <random>
 #include <set>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace {
 int failures = 0;
@@ -35,6 +41,154 @@ bool throws(F&& f) {
 }
 
 using namespace sr;
+
+// Exact pre-optimization copies of CellCache, castRay, and testBox for equivalence & benchmark checks.
+namespace reference {
+
+class CellCache {
+public:
+    static constexpr std::size_t kSize = std::size_t{1} << 15;
+
+    void reset() {
+        if (++mStamp == 0) {
+            for (auto& slot : mSlots) slot.stamp = 0;
+            mStamp = 1;
+        }
+    }
+
+    template <class Lookup>
+    bool get(int x, int y, int z, Lookup&& lookup, bool& miss) {
+        auto const h = (static_cast<std::uint32_t>(x) * 73856093u) ^ (static_cast<std::uint32_t>(y) * 19349663u) ^
+                       (static_cast<std::uint32_t>(z) * 83492791u);
+        auto& slot = mSlots[h & (kSize - 1)];
+        if (slot.stamp == mStamp && slot.x == x && slot.y == y && slot.z == z) {
+            miss = false;
+            return slot.value;
+        }
+        miss = true;
+        bool const value = lookup(x, y, z);
+        slot = {x, y, z, mStamp, value};
+        return value;
+    }
+
+private:
+    struct Slot {
+        int x = 0, y = 0, z = 0;
+        std::uint32_t stamp = 0;
+        bool value = false;
+    };
+    std::array<Slot, kSize> mSlots{};
+    std::uint32_t mStamp = 1;
+};
+
+template <class IsOccluder>
+RayResult castRay(Vec3d const& from, Vec3d const& to, IsOccluder&& isOccluder, int& budget) {
+    Cell cell = cellOf(from);
+    Cell const end = cellOf(to);
+    double const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+
+    auto axis = [](double origin, double delta, int& step, double& tMax, double& tDelta) {
+        if (delta > 0) {
+            step = 1;
+            tDelta = 1.0 / delta;
+            tMax = (std::floor(origin) + 1.0 - origin) * tDelta;
+        } else if (delta < 0) {
+            step = -1;
+            tDelta = -1.0 / delta;
+            tMax = (origin - std::floor(origin)) * tDelta;
+        } else {
+            step = 0;
+            tDelta = INFINITY;
+            tMax = INFINITY;
+        }
+    };
+    int sx, sy, sz;
+    double tx, ty, tz, ddx, ddy, ddz;
+    axis(from.x, dx, sx, tx, ddx);
+    axis(from.y, dy, sy, ty, ddy);
+    axis(from.z, dz, sz, tz, ddz);
+
+    auto settle = [](int c, int e, double& t) {
+        if (c == e) t = INFINITY;
+    };
+    settle(cell.x, end.x, tx);
+    settle(cell.y, end.y, ty);
+    settle(cell.z, end.z, tz);
+    constexpr double tie = 1e-9;
+    while (!(cell == end)) {
+        double const t = std::min(tx, std::min(ty, tz));
+        if (!std::isfinite(t)) break;
+        if (tx <= t + tie) cell.x += sx, tx += ddx, settle(cell.x, end.x, tx);
+        if (ty <= t + tie) cell.y += sy, ty += ddy, settle(cell.y, end.y, ty);
+        if (tz <= t + tie) cell.z += sz, tz += ddz, settle(cell.z, end.z, tz);
+        if (cell == end) return RayResult::Clear;
+        if (budget <= 0) return RayResult::OutOfBudget;
+        --budget;
+        if (isOccluder(cell.x, cell.y, cell.z)) return RayResult::Blocked;
+    }
+    return RayResult::Clear;
+}
+
+template <class IsOccluder>
+Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, int& budget) {
+    if (eye.x >= box.min.x && eye.x <= box.max.x && eye.y >= box.min.y && eye.y <= box.max.y &&
+        eye.z >= box.min.z && eye.z <= box.max.z) {
+        return Visibility::Visible;
+    }
+    constexpr double limit = 1e9;
+    for (double v : {eye.x, eye.y, eye.z, box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z}) {
+        if (!(std::abs(v) < limit)) return Visibility::Visible;
+    }
+    constexpr double inset = 0.05;
+    constexpr double spacing = 0.9;
+    double const lo[3] = {box.min.x + inset, box.min.y + inset, box.min.z + inset};
+    double const hi[3] = {box.max.x - inset, box.max.y - inset, box.max.z - inset};
+    double const e[3] = {eye.x, eye.y, eye.z};
+    double const bmin[3] = {box.min.x, box.min.y, box.min.z};
+    double const bmax[3] = {box.max.x, box.max.y, box.max.z};
+    auto steps = [&](int a) { return std::max(1, static_cast<int>(std::ceil((hi[a] - lo[a]) / spacing))); };
+    int const n[3] = {steps(0), steps(1), steps(2)};
+
+    std::array<Vec3d, kMaxBoxSamples> points;
+    int count = 0;
+    for (int axis = 0; axis < 3; ++axis) {
+        double face;
+        if (e[axis] < bmin[axis]) face = lo[axis];
+        else if (e[axis] > bmax[axis]) face = hi[axis];
+        else continue;
+        int const u = (axis + 1) % 3, v = (axis + 2) % 3;
+        for (int i = 0; i <= n[u]; ++i) {
+            for (int j = 0; j <= n[v]; ++j) {
+                if (count == kMaxBoxSamples) return Visibility::Visible;
+                double c[3];
+                c[axis] = face;
+                c[u] = lo[u] + (hi[u] - lo[u]) * i / n[u];
+                c[v] = lo[v] + (hi[v] - lo[v]) * j / n[v];
+                points[count++] = {c[0], c[1], c[2]};
+            }
+        }
+    }
+    Vec3d const centre{(box.min.x + box.max.x) * 0.5, (box.min.y + box.max.y) * 0.5, (box.min.z + box.max.z) * 0.5};
+    auto nearest = std::min_element(points.begin(), points.begin() + count, [&](Vec3d const& a, Vec3d const& b) {
+        auto d = [&](Vec3d const& p) {
+            return (p.x - centre.x) * (p.x - centre.x) + (p.y - centre.y) * (p.y - centre.y) +
+                   (p.z - centre.z) * (p.z - centre.z);
+        };
+        return d(a) < d(b);
+    });
+    if (count > 0) std::iter_swap(points.begin(), nearest);
+    for (int k = 0; k < count; ++k) {
+        switch (reference::castRay(eye, points[k], isOccluder, budget)) {
+        case RayResult::Clear: return Visibility::Visible;
+        case RayResult::OutOfBudget: return Visibility::Unknown;
+        case RayResult::Blocked: break;
+        }
+    }
+    if (count == 0) return Visibility::Visible;
+    return Visibility::Hidden;
+}
+
+} // namespace reference
 
 struct World {
     std::set<std::tuple<int, int, int>> solid;
@@ -121,6 +275,17 @@ void testBoxes() {
     Box const target{{8, 0, 0}, {9, 2, 1}};
     int budget = 10000;
     CHECK(testBox({0.5, 1.5, 0.5}, target, wall, budget) == Visibility::Hidden);
+    // Huge but finite boxes (inside the 1e9 guard) are too large to sample: drawn, no ray cast,
+    // and the per-face sample count must not overflow (review finding).
+    {
+        int before = 77;
+        Box const huge{{1.5, -966367641.1, 0.25}, {2.5, 966367641.1, 0.75}};
+        CHECK(testBox({0.5, 0.5, 0.5}, huge, wall, before) == Visibility::Visible);
+        CHECK(before == 77);
+        Box const wider{{1.5, -999999999.0, 0.25}, {2.5, 999999999.0, 0.75}};
+        CHECK(testBox({0.5, 0.5, 0.5}, wider, wall, before) == Visibility::Visible);
+        CHECK(before == 77);
+    }
 
     // One corner reachable through a hole -> visible.
     World holed = wall;
@@ -382,6 +547,501 @@ void testBench() {
     CHECK(summarize({}).frames == 0);
 }
 
+void testOcclusionEquivalence() {
+    std::mt19937_64 rng(0x57A0C0DE12345678ULL);
+
+    auto randDouble = [&](double lo, double hi) {
+        std::uniform_real_distribution<double> dist(lo, hi);
+        return dist(rng);
+    };
+    auto randInt = [&](int lo, int hi) {
+        std::uniform_int_distribution<int> dist(lo, hi);
+        return dist(rng);
+    };
+
+    // Fast deterministic spatial occluder predicate parameterized by seed & density threshold.
+    auto makeField = [](std::uint64_t seed, std::uint32_t threshold) {
+        return [seed, threshold](int x, int y, int z) -> bool {
+            std::uint64_t h = seed;
+            h ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) * 0x9E3779B97F4A7C15ULL;
+            h ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(y)) * 0xBF58476D1CE4E5B9ULL;
+            h ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(z)) * 0x94D049BB133111EBULL;
+            h ^= h >> 30;
+            h *= 0xBF58476D1CE4E5B9ULL;
+            h ^= h >> 27;
+            return static_cast<std::uint32_t>(h) < threshold;
+        };
+    };
+
+    std::vector<Cell> refVisited;
+    std::vector<Cell> newVisited;
+    refVisited.reserve(256);
+    newVisited.reserve(256);
+
+    int rayMismatches = 0;
+    auto checkRayEq = [&](Vec3d const& from, Vec3d const& to, auto const& field, int initBudget) {
+        refVisited.clear();
+        newVisited.clear();
+        int refBudget = initBudget;
+        int newBudget = initBudget;
+        auto const refRes = reference::castRay(
+            from,
+            to,
+            [&](int x, int y, int z) {
+                refVisited.push_back({x, y, z});
+                return field(x, y, z);
+            },
+            refBudget
+        );
+        auto const newRes = sr::castRay(
+            from,
+            to,
+            [&](int x, int y, int z) {
+                newVisited.push_back({x, y, z});
+                return field(x, y, z);
+            },
+            newBudget
+        );
+        if (refRes != newRes || refBudget != newBudget || refVisited != newVisited) {
+            if (rayMismatches < 5) {
+                std::printf(
+                    "RAY MISMATCH: from=(%.17g,%.17g,%.17g) to=(%.17g,%.17g,%.17g) budget=%d "
+                    "res=(%d vs %d) rem=(%d vs %d) cells=(%zu vs %zu)\n",
+                    from.x, from.y, from.z, to.x, to.y, to.z, initBudget, static_cast<int>(refRes),
+                    static_cast<int>(newRes), refBudget, newBudget, refVisited.size(), newVisited.size()
+                );
+            }
+            ++rayMismatches;
+        }
+    };
+
+    // 250,000 rays covering general 3D, integer-aligned, exact corner/edge ties, axis-parallel,
+    // negative/large coordinates, and budget exhaustion.
+    constexpr int kRayCount = 250000;
+    std::uint32_t const densities[4] = {0u, 0x0C000000u, 0x30000000u, 0x80000000u};
+    for (int i = 0; i < kRayCount; ++i) {
+        auto const field = makeField(0x1000ULL + static_cast<std::uint64_t>(i >> 4), densities[i & 3]);
+        int const mode = i % 10;
+        Vec3d from{}, to{};
+        int budget = (i % 7 == 0) ? randInt(0, 12) : 500;
+
+        if (mode < 3) {
+            // General random 3D rays (positive & negative).
+            from = {randDouble(-30.0, 30.0), randDouble(-30.0, 30.0), randDouble(-30.0, 30.0)};
+            to = {from.x + randDouble(-35.0, 35.0), from.y + randDouble(-35.0, 35.0), from.z + randDouble(-35.0, 35.0)};
+        } else if (mode == 3) {
+            // Integer-aligned and half-integer coordinates (including -0.0 and tiny epsilons).
+            auto pickCoord = [&]() {
+                int const base = randInt(-20, 20);
+                int const kind = randInt(0, 6);
+                if (kind == 0) return static_cast<double>(base);
+                if (kind == 1) return static_cast<double>(base) + 0.5;
+                if (kind == 2) return static_cast<double>(base) + 1e-12;
+                if (kind == 3) return static_cast<double>(base) - 1e-12;
+                if (kind == 4) return static_cast<double>(base) + 1e-9;
+                if (kind == 5) return -0.0;
+                return static_cast<double>(base) + 0.25 * randInt(0, 3);
+            };
+            from = {pickCoord(), pickCoord(), pickCoord()};
+            to = {pickCoord(), pickCoord(), pickCoord()};
+        } else if (mode == 4 || mode == 5) {
+            // Exact corner and edge ties (2-axis and 3-axis diagonals, plus near-ties around 1e-9).
+            double const ox = randInt(-10, 10) + (mode == 4 ? 0.5 : 0.0);
+            double const oy = randInt(-10, 10) + (mode == 4 ? 0.5 : 0.0);
+            double const oz = randInt(-10, 10) + (mode == 4 ? 0.5 : 0.0);
+            from = {ox, oy, oz};
+            int const step = randInt(1, 15);
+            int const sx = (randInt(0, 1) ? 1 : -1) * step;
+            int const sy = (randInt(0, 1) ? 1 : -1) * step;
+            int const sz = (randInt(0, 1) ? 1 : -1) * step;
+            double const jitter = (i % 3 == 0) ? 0.0 : ((i % 3 == 1) ? 5e-10 : 2e-9);
+            int const tieKind = randInt(0, 3);
+            if (tieKind == 0) {
+                // 3-way corner tie
+                to = {ox + sx, oy + sy + jitter, oz + sz - jitter};
+            } else if (tieKind == 1) {
+                // XY edge tie
+                to = {ox + sx, oy + sy + jitter, oz + randDouble(-8.0, 8.0)};
+            } else if (tieKind == 2) {
+                // XZ edge tie
+                to = {ox + sx, oy + randDouble(-8.0, 8.0), oz + sz + jitter};
+            } else {
+                // YZ edge tie
+                to = {ox + randDouble(-8.0, 8.0), oy + sy, oz + sz + jitter};
+            }
+        } else if (mode == 6) {
+            // Axis-parallel (1D, 2D) and same-cell rays.
+            from = {randDouble(-15.0, 15.0), randDouble(-15.0, 15.0), randDouble(-15.0, 15.0)};
+            to = from;
+            int const mask = randInt(0, 6); // 0 = same point, 1..6 = 1 or 2 axes move
+            if (mask & 1) to.x += randDouble(-25.0, 25.0);
+            if (mask & 2) to.y += randDouble(-25.0, 25.0);
+            if (mask & 4) to.z += randDouble(-25.0, 25.0);
+        } else if (mode == 7) {
+            // Same-cell distinct points.
+            int const bx = randInt(-100, 100), by = randInt(-100, 100), bz = randInt(-100, 100);
+            from = {bx + randDouble(0.0, 0.9999), by + randDouble(0.0, 0.9999), bz + randDouble(0.0, 0.9999)};
+            to = {bx + randDouble(0.0, 0.9999), by + randDouble(0.0, 0.9999), bz + randDouble(0.0, 0.9999)};
+        } else if (mode == 8) {
+            // Large coordinates (far lands / world border scale).
+            double const base = (i & 8) ? -29999995.0 : 29999995.0;
+            from = {base + randDouble(-5.0, 5.0), randDouble(-64.0, 320.0), base + randDouble(-5.0, 5.0)};
+            to = {from.x + randDouble(-20.0, 20.0), from.y + randDouble(-20.0, 20.0), from.z + randDouble(-20.0, 20.0)};
+        } else {
+            // Subnormal / tiny delta crossing a cell boundary + tight budget.
+            int const bx = randInt(-10, 10);
+            from = {static_cast<double>(bx), randDouble(-5.0, 5.0), randDouble(-5.0, 5.0)};
+            to = {static_cast<double>(bx) - 1e-310, from.y + randDouble(-5.0, 5.0), from.z + randDouble(-5.0, 5.0)};
+            budget = randInt(0, 5);
+        }
+
+        checkRayEq(from, to, field, budget);
+    }
+    CHECK(rayMismatches == 0);
+
+    // 25,000 boxes covering general, integer-aligned, eye-inside, axis-aligned, oversized,
+    // tiny/degenerate, out-of-limit, large coordinates, and budget exhaustion.
+    int boxMismatches = 0;
+    auto checkBoxEq = [&](Vec3d const& eye, Box const& box, auto const& field, int initBudget) {
+        refVisited.clear();
+        newVisited.clear();
+        int refBudget = initBudget;
+        int newBudget = initBudget;
+        auto const refVis = reference::testBox(
+            eye,
+            box,
+            [&](int x, int y, int z) {
+                refVisited.push_back({x, y, z});
+                return field(x, y, z);
+            },
+            refBudget
+        );
+        auto const newVis = sr::testBox(
+            eye,
+            box,
+            [&](int x, int y, int z) {
+                newVisited.push_back({x, y, z});
+                return field(x, y, z);
+            },
+            newBudget
+        );
+        if (refVis != newVis || refBudget != newBudget || refVisited != newVisited) {
+            if (boxMismatches < 5) {
+                std::printf(
+                    "BOX MISMATCH: eye=(%.17g,%.17g,%.17g) min=(%.17g,%.17g,%.17g) max=(%.17g,%.17g,%.17g) "
+                    "budget=%d vis=(%d vs %d) rem=(%d vs %d) cells=(%zu vs %zu)\n",
+                    eye.x, eye.y, eye.z, box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z, initBudget,
+                    static_cast<int>(refVis), static_cast<int>(newVis), refBudget, newBudget, refVisited.size(),
+                    newVisited.size()
+                );
+            }
+            ++boxMismatches;
+        }
+    };
+
+    constexpr int kBoxCount = 25000;
+    for (int i = 0; i < kBoxCount; ++i) {
+        auto const field = makeField(0x9000ULL + static_cast<std::uint64_t>(i >> 3), densities[i & 3]);
+        int const mode = i % 10;
+        Vec3d eye{};
+        Box box{};
+        int budget = (i % 5 == 0) ? randInt(0, 40) : 10000;
+
+        if (mode < 4) {
+            // Typical entity/block-entity boxes around eye.
+            eye = {randDouble(-20.0, 20.0), randDouble(-20.0, 20.0), randDouble(-20.0, 20.0)};
+            double const cx = eye.x + randDouble(-30.0, 30.0);
+            double const cy = eye.y + randDouble(-15.0, 15.0);
+            double const cz = eye.z + randDouble(-30.0, 30.0);
+            double const sx = randDouble(0.2, 3.5);
+            double const sy = randDouble(0.2, 3.5);
+            double const sz = randDouble(0.2, 3.5);
+            box = {{cx, cy, cz}, {cx + sx, cy + sy, cz + sz}};
+        } else if (mode == 4) {
+            // Eye inside or on boundary of box.
+            double const bx = randDouble(-10.0, 10.0);
+            double const by = randDouble(-10.0, 10.0);
+            double const bz = randDouble(-10.0, 10.0);
+            box = {{bx, by, bz}, {bx + randDouble(0.5, 4.0), by + randDouble(0.5, 4.0), bz + randDouble(0.5, 4.0)}};
+            int const posKind = randInt(0, 3);
+            if (posKind == 0) {
+                eye = {randDouble(box.min.x, box.max.x), randDouble(box.min.y, box.max.y), randDouble(box.min.z, box.max.z)};
+            } else if (posKind == 1) {
+                eye = box.min; // exact corner
+            } else if (posKind == 2) {
+                eye = {box.max.x, (box.min.y + box.max.y) * 0.5, box.min.z}; // exact edge
+            } else {
+                eye = {box.min.x - 1e-12, (box.min.y + box.max.y) * 0.5, (box.min.z + box.max.z) * 0.5}; // just outside
+            }
+        } else if (mode == 5) {
+            // Integer-aligned eye and box (induces exact corner ties & centre distance ties).
+            eye = {static_cast<double>(randInt(-10, 10)), static_cast<double>(randInt(-10, 10)),
+                   static_cast<double>(randInt(-10, 10))};
+            int const bx = randInt(-15, 15), by = randInt(-15, 15), bz = randInt(-15, 15);
+            box = {{static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)},
+                   {static_cast<double>(bx + randInt(1, 5)), static_cast<double>(by + randInt(1, 5)),
+                    static_cast<double>(bz + randInt(1, 5))}};
+        } else if (mode == 6) {
+            // Axis-aligned (only 1 or 2 faces visible).
+            box = {{static_cast<double>(randInt(-10, 10)), static_cast<double>(randInt(-10, 10)),
+                    static_cast<double>(randInt(-10, 10))},
+                   {0, 0, 0}};
+            box.max = {box.min.x + randDouble(0.5, 4.0), box.min.y + randDouble(0.5, 4.0), box.min.z + randDouble(0.5, 4.0)};
+            eye = {(box.min.x + box.max.x) * 0.5, (box.min.y + box.max.y) * 0.5, (box.min.z + box.max.z) * 0.5};
+            int const axis = randInt(0, 2);
+            double const offset = (randInt(0, 1) ? 1.0 : -1.0) * randDouble(5.0, 25.0);
+            if (axis == 0) eye.x += offset;
+            else if (axis == 1) eye.y += offset;
+            else eye.z += offset;
+        } else if (mode == 7) {
+            // Very small / thin boxes (lo > hi) and oversized boxes (> kMaxBoxSamples).
+            eye = {randDouble(-5.0, 5.0), randDouble(-5.0, 5.0), randDouble(-5.0, 5.0)};
+            double const cx = eye.x + randDouble(6.0, 18.0);
+            double const cy = eye.y + randDouble(-4.0, 4.0);
+            double const cz = eye.z + randDouble(-6.0, 6.0);
+            if (i & 1) {
+                box = {{cx, cy, cz}, {cx + randDouble(0.01, 0.09), cy + randDouble(0.01, 0.09), cz + randDouble(0.01, 0.09)}};
+            } else {
+                box = {{cx, cy, cz}, {cx + randDouble(6.0, 20.0), cy + randDouble(6.0, 20.0), cz + randDouble(6.0, 20.0)}};
+            }
+        } else if (mode == 8) {
+            // Large coordinates near world border.
+            double const base = (i & 8) ? -29999990.0 : 29999990.0;
+            eye = {base, 64.5, base};
+            double const cx = base + randDouble(-20.0, 20.0);
+            double const cy = 64.5 + randDouble(-10.0, 10.0);
+            double const cz = base + randDouble(-20.0, 20.0);
+            box = {{cx, cy, cz}, {cx + randDouble(0.5, 2.5), cy + randDouble(0.5, 2.5), cz + randDouble(0.5, 2.5)}};
+        } else {
+            // Near/beyond limit (1e9), NaN, Inf.
+            double const big = (i % 3 == 0) ? 1e9 : ((i % 3 == 1) ? std::numeric_limits<double>::quiet_NaN() : 9.99e8);
+            eye = {0.5, 0.5, 0.5};
+            box = {{big, 0.0, 0.0}, {big + 1.0, 1.0, 1.0}};
+            budget = 10;
+        }
+
+        checkBoxEq(eye, box, field, budget);
+    }
+    CHECK(boxMismatches == 0);
+
+    // CellCache randomized equivalence against reference::CellCache across frames & collisions.
+    static reference::CellCache refCache;
+    static sr::CellCache newCache;
+    int cacheMismatches = 0;
+    for (int frame = 0; frame < 5; ++frame) {
+        refCache.reset();
+        newCache.reset();
+        auto const field = makeField(0xCAFE0000ULL + static_cast<std::uint64_t>(frame), 0x40000000u);
+        int const baseX = (frame == 4) ? 29999990 : (frame - 2) * 1000;
+        int const baseY = (frame == 4) ? 64 : 0;
+        int const baseZ = (frame == 4) ? -29999990 : (frame - 2) * 1000;
+        for (int q = 0; q < 20000; ++q) {
+            int x, y, z;
+            if (q % 500 == 0) {
+                // Far outlier in the same frame.
+                x = randInt(-1000000, 1000000);
+                y = randInt(-1000, 1000);
+                z = randInt(-1000000, 1000000);
+            } else {
+                x = baseX + randInt(-40, 40);
+                y = baseY + randInt(-16, 16);
+                z = baseZ + randInt(-40, 40);
+            }
+            bool const truth = field(x, y, z);
+            bool refInvoked = false, newInvoked = false;
+            bool refMiss = false, newMiss = false;
+            bool const refGot = refCache.get(
+                x,
+                y,
+                z,
+                [&](int lx, int ly, int lz) {
+                    refInvoked = true;
+                    return field(lx, ly, lz);
+                },
+                refMiss
+            );
+            bool const newGot = newCache.get(
+                x,
+                y,
+                z,
+                [&](int lx, int ly, int lz) {
+                    newInvoked = true;
+                    return field(lx, ly, lz);
+                },
+                newMiss
+            );
+            if (newGot != truth || newGot != refGot || newMiss != newInvoked || newMiss != refMiss) {
+                ++cacheMismatches;
+            }
+        }
+    }
+    CHECK(cacheMismatches == 0);
+}
+
+void runOcclusionBenchmark() {
+    // Realistic scene: eye near origin, 40 boxes 10-40 blocks away behind a wall of occluders.
+    // Flat 3D world grid [-64, 63]^3 for realistic fast miss lookup.
+    constexpr int kMin = -64;
+    constexpr int kDim = 128;
+    std::vector<std::uint8_t> grid(static_cast<std::size_t>(kDim) * kDim * kDim, 0);
+    auto setSolid = [&](int x, int y, int z) {
+        if (x >= kMin && x < kMin + kDim && y >= kMin && y < kMin + kDim && z >= kMin && z < kMin + kDim) {
+            grid[(static_cast<std::size_t>(x - kMin) << 14) | (static_cast<std::size_t>(y - kMin) << 7) |
+                 static_cast<std::size_t>(z - kMin)] = 1;
+        }
+    };
+    auto worldLookup = [&](int x, int y, int z) -> bool {
+        if (x < kMin || x >= kMin + kDim || y < kMin || y >= kMin + kDim || z < kMin || z >= kMin + kDim) {
+            return false;
+        }
+        return grid[(static_cast<std::size_t>(x - kMin) << 14) | (static_cast<std::size_t>(y - kMin) << 7) |
+                    static_cast<std::size_t>(z - kMin)] != 0;
+    };
+
+    // Wall of occluders at x = 11 covering y in [-30, 34], z in [-55, 55] so rays traverse
+    // realistic distances (~18k cell steps/frame across 40 boxes behind the wall).
+    for (int y = -30; y <= 34; ++y) {
+        for (int z = -55; z <= 55; ++z) {
+            setSolid(11, y, z);
+        }
+    }
+
+    Vec3d const eye{0.37, 1.62, -0.21};
+    std::mt19937_64 rng(0xB31C4A01ULL);
+    std::vector<Box> boxes;
+    boxes.reserve(40);
+    for (int i = 0; i < 40; ++i) {
+        // Place boxes 13-40 blocks away in +X hemisphere behind the wall at x = 11.
+        double const dist = std::uniform_real_distribution<double>(13.0, 40.0)(rng);
+        double const angle = std::uniform_real_distribution<double>(-1.05, 1.05)(rng);
+        double const x = std::max(13.0, dist * std::cos(angle));
+        double const z = dist * std::sin(angle);
+        double const y = std::uniform_real_distribution<double>(-10.0, 14.0)(rng);
+        double const w = std::uniform_real_distribution<double>(0.6, 2.0)(rng);
+        double const h = std::uniform_real_distribution<double>(0.9, 2.4)(rng);
+        boxes.push_back({{x, y, z}, {x + w, y + h, z + w}});
+    }
+
+    static reference::CellCache refCache;
+    static sr::CellCache newCache;
+
+    struct BenchResult {
+        double nsPerStep = 0;
+        std::uint64_t totalSteps = 0;
+        std::uint64_t totalMisses = 0;
+        std::uint64_t hiddenCount = 0;
+    };
+
+    auto runCached = [&](auto& cache, auto testBoxFn, int frames) -> BenchResult {
+        std::uint64_t totalSteps = 0;
+        std::uint64_t totalMisses = 0;
+        std::uint64_t hiddenCount = 0;
+        auto const t0 = std::chrono::steady_clock::now();
+        for (int f = 0; f < frames; ++f) {
+            cache.reset();
+            int budget = 1000000;
+            int const before = budget;
+            for (auto const& box : boxes) {
+                auto const vis = testBoxFn(
+                    eye,
+                    box,
+                    [&](int x, int y, int z) {
+                        bool miss = false;
+                        bool const v = cache.get(x, y, z, worldLookup, miss);
+                        if (miss) ++totalMisses;
+                        return v;
+                    },
+                    budget
+                );
+                if (vis == Visibility::Hidden) ++hiddenCount;
+            }
+            totalSteps += static_cast<std::uint64_t>(before - budget);
+        }
+        auto const t1 = std::chrono::steady_clock::now();
+        double const ns = std::chrono::duration<double, std::nano>(t1 - t0).count();
+        return {ns / static_cast<double>(totalSteps), totalSteps, totalMisses, hiddenCount};
+    };
+
+    auto runDirect = [&](auto testBoxFn, int frames) -> BenchResult {
+        std::uint64_t totalSteps = 0;
+        std::uint64_t hiddenCount = 0;
+        auto const t0 = std::chrono::steady_clock::now();
+        for (int f = 0; f < frames; ++f) {
+            int budget = 1000000;
+            int const before = budget;
+            for (auto const& box : boxes) {
+                auto const vis = testBoxFn(eye, box, worldLookup, budget);
+                if (vis == Visibility::Hidden) ++hiddenCount;
+            }
+            totalSteps += static_cast<std::uint64_t>(before - budget);
+        }
+        auto const t1 = std::chrono::steady_clock::now();
+        double const ns = std::chrono::duration<double, std::nano>(t1 - t0).count();
+        return {ns / static_cast<double>(totalSteps), totalSteps, 0, hiddenCount};
+    };
+
+    auto refBoxCaller = [](Vec3d const& e, Box const& b, auto&& occ, int& budget) {
+        return reference::testBox(e, b, occ, budget);
+    };
+    auto newBoxCaller = [](Vec3d const& e, Box const& b, auto&& occ, int& budget) {
+        return sr::testBox(e, b, occ, budget);
+    };
+
+    // Warmup
+    (void)runCached(refCache, refBoxCaller, 100);
+    (void)runCached(newCache, newBoxCaller, 100);
+
+    // Interleaved ABBA rounds cancel thermal / boost clock drift between ref and new.
+    constexpr int kRounds = 4;
+    constexpr int kFramesPerRound = 500;
+    constexpr int kFrames = kRounds * kFramesPerRound;
+    auto merge = [](BenchResult& acc, BenchResult const& r) {
+        double const prevNs = acc.nsPerStep * static_cast<double>(acc.totalSteps);
+        double const addNs = r.nsPerStep * static_cast<double>(r.totalSteps);
+        acc.totalSteps += r.totalSteps;
+        acc.totalMisses += r.totalMisses;
+        acc.hiddenCount += r.hiddenCount;
+        acc.nsPerStep = (prevNs + addNs) / static_cast<double>(acc.totalSteps);
+    };
+
+    BenchResult refCached{}, newCached{}, refDirect{}, newDirect{};
+    for (int r = 0; r < kRounds; ++r) {
+        if ((r & 1) == 0) {
+            merge(refCached, runCached(refCache, refBoxCaller, kFramesPerRound));
+            merge(newCached, runCached(newCache, newBoxCaller, kFramesPerRound));
+            merge(refDirect, runDirect(refBoxCaller, kFramesPerRound));
+            merge(newDirect, runDirect(newBoxCaller, kFramesPerRound));
+        } else {
+            merge(newCached, runCached(newCache, newBoxCaller, kFramesPerRound));
+            merge(refCached, runCached(refCache, refBoxCaller, kFramesPerRound));
+            merge(newDirect, runDirect(newBoxCaller, kFramesPerRound));
+            merge(refDirect, runDirect(refBoxCaller, kFramesPerRound));
+        }
+    }
+
+    CHECK(refCached.totalSteps == newCached.totalSteps);
+    CHECK(refCached.totalMisses == newCached.totalMisses);
+    CHECK(refCached.hiddenCount == newCached.hiddenCount);
+    CHECK(refDirect.totalSteps == newDirect.totalSteps);
+    CHECK(refDirect.hiddenCount == newDirect.hiddenCount);
+
+    std::printf(
+        "BENCH (40 boxes, %llu steps/frame, %d frames):\n"
+        "  cached: ref = %.2f ns/step (misses/frame=%llu), new = %.2f ns/step (misses/frame=%llu), speedup = %.2fx\n"
+        "  direct: ref = %.2f ns/step, new = %.2f ns/step, speedup = %.2fx\n",
+        static_cast<unsigned long long>(refCached.totalSteps / kFrames),
+        kFrames,
+        refCached.nsPerStep,
+        static_cast<unsigned long long>(refCached.totalMisses / kFrames),
+        newCached.nsPerStep,
+        static_cast<unsigned long long>(newCached.totalMisses / kFrames),
+        refCached.nsPerStep / newCached.nsPerStep,
+        refDirect.nsPerStep,
+        newDirect.nsPerStep,
+        refDirect.nsPerStep / newDirect.nsPerStep
+    );
+}
+
 } // namespace
 
 int main() {
@@ -393,6 +1053,8 @@ int main() {
     testConfig();
     testCommands();
     testBench();
+    testOcclusionEquivalence();
+    runOcclusionBenchmark();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
