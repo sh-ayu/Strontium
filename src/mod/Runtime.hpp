@@ -76,6 +76,9 @@ struct Runtime {
     std::atomic<std::thread::id> gameThread{};
     std::atomic<Actor const*> localPlayer{nullptr};
     std::atomic<Actor const*> localVehicle{nullptr};
+    // Vibrant Visuals is on: every queued actor also feeds the shadow maps (the game does not mark
+    // shadow-only entries itself), so culled actors must stay in the batch for their shadows.
+    std::atomic<bool> vibrantVisuals{false};
     std::atomic<int> inFlight{0};
     Counters counters;
 };

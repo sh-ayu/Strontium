@@ -228,3 +228,9 @@
 - 0x6eba680 を先にフックしていたのは Arke（`mods/arke/arke.dll`）。DLL のファイルオフセット 0x825 付近で `lea rcx, [rax+0x6eba680]` として RVA をそのまま埋め込み、0x5e27530・0x533c5a0 などと並べてグローバル変数に保存している。Arke の `config.json` が `enabled: false` でも、フックそのものは入る。
 - Arke でシェーダーパックが有効なときは、Arke が独自に影を描いていて、隠れたアクターも必要とする可能性がある。そこで `ArkeGuard.cpp` を追加した。設定の監視スレッドが 500 ms ごとに arke.dll が読み込まれているかと、Arke の `config.json` の `enabled` を確認する。有効、または読めないときは、準備処理の省略とキューの遮蔽判定を止める。`.stro stats` には `(paused: Arke shaders on)` と表示する。
 - ユーザーの判断で `skipHiddenPreparation` を既定でオンにした（見た目への影響がないため）。旧 config にキーがない場合もオンになる。テストは 144 チェック、失敗 0。
+
+### Vibrant Visuals（1 回目の stats）
+
+- VV オン、壁の向こうに Mob が多い場所: 80 FPS、フレーム 12.47 ms（world view 3.10、level pre-render 2.92、UI 2.57、end frame 1.57）。RenderDragon の描画スレッドは 9.57 ms（バニラ設定では 2.2 ms）。メインスレッドの待ちは 0.01 ms で、VV でもメインスレッドが FPS を決めている。
+- ゲーム自身の ShadowOnly エントリは 0/フレーム。VV でもキューはすべて FullDraw で、影マップは同じエントリから描かれるとみられる。このため「ゲームの ShadowOnly エントリで影マップを検出する」仕組みは VV を検出できず、準備処理の省略が動いていた（40.4 体/フレーム）。隠れた Mob の影が消えていた可能性がある（未確認）。
+- 対応: `IOptionRegistry::isVibrantVisualsEnabledAndSupported()` を 30 フレームごとに読み、VV のときは準備処理の省略を止める。キューの ShadowOnly への切り替えは続ける（影を残して本体の描画だけを省く想定。VV で影が残るかは未確認）。

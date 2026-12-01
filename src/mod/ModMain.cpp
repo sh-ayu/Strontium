@@ -15,6 +15,7 @@
 #include <ll/api/service/TargetedBedrock.h>
 #include <mc/client/game/ClientInstance.h>
 #include <mc/client/game/MinecraftGame.h>
+#include <mc/client/options/IOptionRegistry.h>
 #include <mc/common/Globals.h>
 #include <mc/deps/minecraft_renderer/framebuilder/FrameBuilder.h>
 #include <mc/client/gui/GuiData.h>
@@ -338,6 +339,9 @@ void Mod::afterFrame() {
             local = player;
             vehicle = player->getVehicle();
         }
+        if (frame % 30 == 0 || frame < 4) {
+            rt.vibrantVisuals.store(client->getOptions().isVibrantVisualsEnabledAndSupported(), std::memory_order_relaxed);
+        }
     }
     if (local != mLastLocalPlayer) {
         mLastLocalPlayer = local;
@@ -562,7 +566,8 @@ std::vector<std::string> Mod::statsText() {
                     s.queueSeen / f, s.queueDistance / f, s.queueOccluded / f),
         fmt::format("Preparation skipped/frame: {:.1f} | game's own shadow-only entries/frame: {:.1f} | skip hook: {}",
                     s.batchSkipped / f, s.nativeShadowEntries / f,
-                    batchSkipHookStatus() + (arkeShadersActive() ? " (paused: Arke shaders on)" : "")),
+                    batchSkipHookStatus() + (arkeShadersActive() ? " (paused: Arke shaders on)" : "")
+                        + (runtime().vibrantVisuals.load() ? " (paused: Vibrant Visuals shadows)" : "")),
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),

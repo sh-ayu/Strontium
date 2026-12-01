@@ -474,7 +474,9 @@ LL_TYPE_INSTANCE_HOOK(
     // prepares the actor (measured: -3.4% from the check cost alone). It pays off only when the
     // batch skip hook drops those actors, or while the game draws shadow maps (then the main draw
     // of a hidden actor is skipped and its shadow kept). Otherwise the queue is left alone.
-    bool const useful = (batchSkipHookInstalled() && !arkeShadersActive()) || nativeShadowsRecent();
+    // With Vibrant Visuals the switch keeps the shadow and drops the main draw of a hidden actor.
+    bool const vibrant = runtime().vibrantVisuals.load(std::memory_order_relaxed);
+    bool const useful = (batchSkipHookInstalled() && !arkeShadersActive()) || nativeShadowsRecent() || vibrant;
     auto const eye = settings && settings->config.entityCulling.enabled && useful
                          ? gCamera.current(runtime().frame.load(std::memory_order_relaxed))
                          : std::nullopt;
@@ -628,7 +630,8 @@ bool shouldSkipBatchAdd(Actor const* actor) {
     if (!settings || !settings->config.entityCulling.enabled || !settings->config.entityCulling.skipHiddenPreparation)
         return false;
     if (!tWorldContext || !onGameThread() || gQueueLayoutBad.load(std::memory_order_relaxed)) return false;
-    if (nativeShadowsRecent() || arkeShadersActive()) return false;
+    if (nativeShadowsRecent() || arkeShadersActive() || runtime().vibrantVisuals.load(std::memory_order_relaxed))
+        return false;
     return gQueueSwitched.contains(actor);
 }
 
