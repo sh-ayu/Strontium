@@ -264,3 +264,8 @@
 - 単純にスキップすることはできない: `LevelRendererPlayer::createViewRenderObject` が `mChunkRenderObjects` を move しているので、0x53344e0 を省くと次のフレームの地形が空になる（Gemini の指摘）。
 - 候補（どれも未着手）: ① queueChunk で空のレイヤーを呼ばない、② 0x53344e0 の重複除去を配列化する、③ カメラ静止時に結果を使い回す（寿命管理が難しい）。
 - 変更: VV では松明などの点光源も Mob の影を落とす（Microsoft の Deferred Lighting の資料と、Point Light Shadow Quality 設定の説明による）。そのため対象を「空の光もブロックの光も 0 の、真っ暗な場所」に絞った（`getBrightnessPair` の sky == 0 かつ block == 0）。敵対 Mob はブロックの光が 0 の場所に湧くので、明かりのない洞窟の Mob がおもな対象になる。点光源の影の届く距離が、ブロックの光の届く範囲（約 14 ブロック）を超えないかは未確認。
+
+### 2026-12-01 VV darkness skip, in-game result (build f895df0)
+- Unlit cave, VV on, skipUnlitInVibrantVisuals on: stats "Preparation skipped/frame 34.0 (in darkness 34.0)" of 35 occlusion-switched; cost 0.111 ms/frame.
+- `/stro bench 30`: OFF 100.2 FPS (1% low 59.4) | ON 110.6 FPS (1% low 62.2) | +10.4% | rounds +4.8 +20.3 +21.4 +4.7 +8.5 +4.7 (all positive).
+- Pending: torch-near shadow check (off/on visual compare). Stats line "GPU avg 5044.39 ms" in VV is a broken readout, to investigate.
