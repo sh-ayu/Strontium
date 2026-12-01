@@ -420,7 +420,9 @@ void Mod::afterFrame() {
         s.rdWaitUs = c.rdWaitUs.take();
         s.rdSamples = c.rdSamples.take();
         if (auto* builder = renderDragonFrameBuilder()) {
-            s.rdGpuMs = builder->getAverageGPUTime() * 1000.0;
+            // Already in milliseconds: in-game it read ~5-6 (x1000 gave 5044 ms at 112 FPS, next to a
+            // 5.8 ms render thread), so it is not seconds like the name of the other value suggests.
+            s.rdGpuMs = builder->getAverageGPUTime();
             s.rdTargetMs = builder->getTargetFrameTime() * 1000.0;
         }
         mStatsWindowStart = now;

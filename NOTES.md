@@ -269,3 +269,5 @@
 - Unlit cave, VV on, skipUnlitInVibrantVisuals on: stats "Preparation skipped/frame 34.0 (in darkness 34.0)" of 35 occlusion-switched; cost 0.111 ms/frame.
 - `/stro bench 30`: OFF 100.2 FPS (1% low 59.4) | ON 110.6 FPS (1% low 62.2) | +10.4% | rounds +4.8 +20.3 +21.4 +4.7 +8.5 +4.7 (all positive).
 - Pending: torch-near shadow check (off/on visual compare). Stats line "GPU avg 5044.39 ms" in VV is a broken readout, to investigate.
+- Torch placed near the hidden mobs: "in darkness" dropped 34 -> 14.7 of 34 switched (lit mobs are no longer skipped, as intended). Visual off/on compare not yet reported.
+- GPU avg fix: getAverageGPUTime() returns milliseconds (read 5.04/5.72 next to a 5.8-6.0 ms render thread); the x1000 was removed. DLL CFC4C03A..., not deployed yet (game running).
