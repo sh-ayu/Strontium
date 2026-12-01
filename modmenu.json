@@ -74,8 +74,8 @@
               {
                 "key": "entityCulling.skipHiddenPreparation",
                 "label": {
-                  "en_US": "Also skip animation work for hidden entities (experimental)",
-                  "ja_JP": "隠れたエンティティのアニメーション処理も省く（実験的）"
+                  "en_US": "Also skip animation work for hidden entities",
+                  "ja_JP": "隠れたエンティティのアニメーション処理も省く"
                 }
               },
               {

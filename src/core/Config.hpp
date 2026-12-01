@@ -18,8 +18,9 @@ struct EntityCullingConfig {
     int projectileDistance = 64;
     int playerDistance = 0;
     // Also skips the data-driven render preparation of culled entities (animation, Molang).
-    // Uses an unexported game function, verified by version and bytes; off by default.
-    bool skipHiddenPreparation = false;
+    // Uses an unexported game function, verified by version and bytes. Nothing visible changes:
+    // only actors already culled are skipped, and only while no shadow maps are drawn.
+    bool skipHiddenPreparation = true;
 };
 
 struct BlockEntityCullingConfig {

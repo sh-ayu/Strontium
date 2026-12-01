@@ -415,8 +415,8 @@ void testConfig() {
     CHECK(partial.entityCulling.mobDistance == 48);
     CHECK(partial.entityCulling.itemDistance == 64);
     CHECK(partial.entityCulling.occlusion);
-    CHECK(!partial.entityCulling.skipHiddenPreparation); // experimental option stays off in old files
-    CHECK(parseConfig(R"({"entityCulling": {"skipHiddenPreparation": true}})").entityCulling.skipHiddenPreparation);
+    CHECK(partial.entityCulling.skipHiddenPreparation); // on by default, also for old files
+    CHECK(!parseConfig(R"({"entityCulling": {"skipHiddenPreparation": false}})").entityCulling.skipHiddenPreparation);
 
     // Clamping.
     auto clamped = parseConfig(R"({"occlusion": {"maxDistance": 5000, "actorMargin": -3, "visibleRecheckFrames": 0}})");
@@ -442,7 +442,7 @@ void testConfig() {
     CHECK(reparsed.entityCulling.mobDistance == 32);
     CHECK(reparsed.entityCulling.itemDistance == 64);
     CHECK(filled.find("skipHiddenPreparation") != std::string::npos);
-    CHECK(!reparsed.entityCulling.skipHiddenPreparation);
+    CHECK(reparsed.entityCulling.skipHiddenPreparation);
     CHECK(filled.find("particleCulling") != std::string::npos);
     CHECK(addMissingKeys(dumpConfig(ConfigData{})).empty());
     CHECK(throws([] { addMissingKeys(R"({"enabled": "yes"})"); })); // invalid files are not rewritten

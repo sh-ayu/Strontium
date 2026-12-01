@@ -314,6 +314,7 @@ void Mod::watch(std::stop_token stop) {
             requested = std::exchange(mReloadRequested, false);
         }
         bool const ok = reload(requested);
+        pollArkeState();
         if (requested) queueMessage(ok ? "Config reloaded." : "Config reload failed. See the log.");
         std::unique_lock lock(mMutex);
         mWorkerWake.wait_for(lock, stop, 500ms, [this] { return mReloadRequested; });
@@ -560,7 +561,8 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Entity render queue/frame: {:.1f} full draws, switched to shadow-only {:.1f} by distance + {:.1f} by occlusion",
                     s.queueSeen / f, s.queueDistance / f, s.queueOccluded / f),
         fmt::format("Preparation skipped/frame: {:.1f} | game's own shadow-only entries/frame: {:.1f} | skip hook: {}",
-                    s.batchSkipped / f, s.nativeShadowEntries / f, batchSkipHookStatus()),
+                    s.batchSkipped / f, s.nativeShadowEntries / f,
+                    batchSkipHookStatus() + (arkeShadersActive() ? " (paused: Arke shaders on)" : "")),
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),

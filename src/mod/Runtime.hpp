@@ -108,6 +108,9 @@ void allowBatchSkipHook(); // called on enable
 bool uninstallBatchSkipHook();
 std::string batchSkipHookStatus();
 bool batchSkipHookInstalled();
+// Arke with a shader pack enabled (ArkeGuard.cpp); polled by the config watcher thread.
+void pollArkeState();
+bool arkeShadersActive();
 
 struct InFlight {
     InFlight() { runtime().inFlight.fetch_add(1, std::memory_order_acq_rel); }
