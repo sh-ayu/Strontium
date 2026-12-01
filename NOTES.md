@@ -255,3 +255,11 @@
 - 根拠: 空の光が 0 の場所には太陽・月の光が直接届かないので、影マップに影を落とさない。光源（松明など）による Mob の影が VV にあるかは未確認。そのため設定 `entityCulling.skipUnlitInVibrantVisuals` は既定オフにし、ModMenu に「実験的」と表示する。
 - `.stro stats` の `Preparation skipped/frame: x (no sky light y)` で数を見られる。テストは 145 チェック、失敗 0（clang-cl）。
 - 案B（0x53344e0 の地形処理の解析）は、DeepSeek（1z/deepseek-v4.1-flash）が並行して調査中。報告は `research/terrain-0x53344e0.md` に出る。
+
+### 案B: 地形チャンクの描画リスト（0x53344e0）の解析（Gemini 4 Neon、`research/terrain-0x53344e0.md`）
+
+- 0x53344e0 は `LevelBuilder::_prepareRenderChunkRenderList`。exe 内の RTTI 文字列 `_prepareRenderChunkRenderList@LevelBuilder@` は自分でも確認した。`LevelRenderer::preRenderUpdate` から毎フレーム 1 回呼ばれる。
+- VV で重くなる理由（Gemini の解析で、未検証）: VV では影用カメラ（`mLevelRendererShadowCamera` +0x490、雲の影用 +0x4a0）が加わり、カメラが 1 台から 2〜3 台になる。その結果、カメラごとの可視チャンクを FNV-1a ハッシュで重複を除いて和集合にする処理が毎フレーム走り、対象チャンク数も 2〜3 倍になる。最後に全チャンクを `mCameras[0]` の `LevelRendererCamera::queueChunk`（0x537dde0）へ、近いチャンクは 17 レイヤー、遠いチャンクは 10 レイヤー分すべて渡している。
+- プロファイル上の割合（VV、メインスレッド）: queueChunk 9.9%（約 1.2 ms）、`_addToRenderChunkQueue`（0x537dad0）6.5%、0x53344e0 の自己時間 8.2%。`getMaterial` は上位に出ておらず、Gemini の「0.2〜0.5 ms 削減」という見積もりは過大とみられる。
+- 単純にスキップすることはできない: `LevelRendererPlayer::createViewRenderObject` が `mChunkRenderObjects` を move しているので、0x53344e0 を省くと次のフレームの地形が空になる（Gemini の指摘）。
+- 候補（どれも未着手）: ① queueChunk で空のレイヤーを呼ばない、② 0x53344e0 の重複除去を配列化する、③ カメラ静止時に結果を使い回す（寿命管理が難しい）。
