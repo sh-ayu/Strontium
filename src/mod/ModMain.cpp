@@ -247,6 +247,7 @@ bool Mod::enable() {
         return false;
     }
     installProfileHooks();
+    allowBatchSkipHook();
     if (!installRenderHooks()) {
         logger().error("Could not install the render hooks. Culling stays off.");
         disable();
@@ -289,7 +290,8 @@ bool Mod::disable() {
     };
     drain(500ms);
     bool const profiles = uninstallProfileHooks();
-    bool const renders = uninstallRenderHooks() && profiles;
+    bool const batch = uninstallBatchSkipHook();
+    bool const renders = uninstallRenderHooks() && profiles && batch;
     bool const commands = CommandHook::unhook();
     bool const frames = FrameHook::unhook();
     bool const drained = drain(500ms);
@@ -343,6 +345,11 @@ void Mod::afterFrame() {
     rt.localPlayer.store(local, std::memory_order_relaxed);
     rt.localVehicle.store(vehicle, std::memory_order_relaxed);
     onFrameEnd(frame);
+    // The batch skip hook is installed (after its checks) only once the option is turned on.
+    if (auto const* settings = rt.settings.load(std::memory_order_acquire);
+        settings && settings->active && settings->config.entityCulling.skipHiddenPreparation) {
+        ensureBatchSkipHook();
+    }
     // RenderDragon's own timings for the last completed frame (read-only queries).
     if (auto* builder = renderDragonFrameBuilder()) {
         auto const timings = builder->getLastFrameTimings();
@@ -388,6 +395,8 @@ void Mod::afterFrame() {
         s.actorDrawNs = c.actorDrawNs.take();
         s.actorDrawCount = c.actorDrawCount.take();
         s.checkNs = c.checkNs.take();
+        s.batchSkipped = c.batchSkipped.take();
+        s.nativeShadowEntries = c.nativeShadowEntries.take();
         s.updateNs = c.updateNs.take();
         s.worldPassNs = c.worldPassNs.take();
         s.queueBuildNs = c.queueBuildNs.take();
@@ -501,7 +510,7 @@ std::string Mod::statusText() {
     auto const& c = mConfig;
     return fmt::format(
         "{} | entities {} (occlusion {}, distance {}) | block entities {} (occlusion {}, distance {}) | "
-        "particles {} ({} blocks) | power throttling off: {}",
+        "particles {} ({} blocks) | skip hidden preparation {} | power throttling off: {}",
         active ? "ON" : "OFF",
         onOff(c.entityCulling.enabled),
         onOff(c.entityCulling.occlusion),
@@ -511,6 +520,7 @@ std::string Mod::statusText() {
         onOff(c.blockEntityCulling.distanceCulling),
         onOff(c.particleCulling.enabled),
         c.particleCulling.maxDistance,
+        onOff(c.entityCulling.skipHiddenPreparation),
         onOff(c.system.disablePowerThrottling)
     );
 }
@@ -548,6 +558,8 @@ std::vector<std::string> Mod::statsText() {
                     s.actorsSeen / f, s.actorsDistance / f, s.actorsOccluded / f, s.actorsOtherPass / f),
         fmt::format("Entity render queue/frame: {:.1f} full draws, switched to shadow-only {:.1f} by distance + {:.1f} by occlusion",
                     s.queueSeen / f, s.queueDistance / f, s.queueOccluded / f),
+        fmt::format("Preparation skipped/frame: {:.1f} | game's own shadow-only entries/frame: {:.1f} | skip hook: {}",
+                    s.batchSkipped / f, s.nativeShadowEntries / f, batchSkipHookStatus()),
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),

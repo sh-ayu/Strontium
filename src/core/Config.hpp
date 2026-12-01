@@ -17,6 +17,9 @@ struct EntityCullingConfig {
     int itemDistance = 64;
     int projectileDistance = 64;
     int playerDistance = 0;
+    // Also skips the data-driven render preparation of culled entities (animation, Molang).
+    // Uses an unexported game function, verified by version and bytes; off by default.
+    bool skipHiddenPreparation = false;
 };
 
 struct BlockEntityCullingConfig {

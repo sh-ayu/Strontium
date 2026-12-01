@@ -449,6 +449,10 @@ LL_TYPE_INSTANCE_HOOK(
 std::unordered_set<Actor const*> gQueueSwitched; // game thread only
 std::atomic<bool> gQueueLayoutBad{false};
 std::atomic<std::size_t> gQueueLayoutBadSize{0};
+// Last frame in which the game itself queued a shadow-only entry (0: never). While shadow maps
+// are in use, culled actors still cast visible shadows, so the batch skip stays off.
+std::uint64_t gNativeShadowFrame = 0; // game thread only
+constexpr std::uint64_t kNativeShadowHoldFrames = 600;
 
 LL_TYPE_INSTANCE_HOOK(
     RenderQueueHook,
@@ -507,7 +511,13 @@ LL_TYPE_INSTANCE_HOOK(
         if (!target) continue;
         bool const ours = context == ShadowContext::ShadowOnly && switched.contains(target);
         if (ours) counters.queueCarried.add(); // the queue kept last frame's entry
-        if (context != ShadowContext::FullDraw && !ours) continue;
+        if (context != ShadowContext::FullDraw && !ours) {
+            if (context == ShadowContext::ShadowOnly || context == ShadowContext::PlayerShadowMapOnly) {
+                counters.nativeShadowEntries.add();
+                gNativeShadowFrame = runtime().frame.load(std::memory_order_relaxed);
+            }
+            continue;
+        }
         counters.queueSeen.add();
         ActorDecision decision = ActorDecision::Draw;
         try {
@@ -596,6 +606,16 @@ bool uninstallRenderHooks() {
 std::optional<std::size_t> renderQueueLayoutProblem() {
     if (!gQueueLayoutBad.load()) return std::nullopt;
     return gQueueLayoutBadSize.load();
+}
+
+bool shouldSkipBatchAdd(Actor const* actor) {
+    auto const* settings = activeSettings();
+    if (!settings || !settings->config.entityCulling.enabled || !settings->config.entityCulling.skipHiddenPreparation)
+        return false;
+    if (!tWorldContext || !onGameThread() || gQueueLayoutBad.load(std::memory_order_relaxed)) return false;
+    auto const frame = runtime().frame.load(std::memory_order_relaxed);
+    if (gNativeShadowFrame != 0 && frame <= gNativeShadowFrame + kNativeShadowHoldFrames) return false;
+    return gQueueSwitched.contains(actor);
 }
 
 void requestCacheReset() { gOcclusion.resetRequested.store(true, std::memory_order_relaxed); }

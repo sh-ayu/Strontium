@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <optional>
+#include <string>
 #include <cstdint>
 #include <thread>
 
@@ -37,6 +38,7 @@ struct Counters {
     Counter levelRenderNs, preRenderNs, skyNs, updateGraphicsNs;
     Counter rdRenderThreadUs, rdWaitUs, rdSamples;
     Counter actorDrawNs, actorDrawCount, checkNs;
+    Counter batchSkipped, nativeShadowEntries;
 };
 
 // UI functions timed twice: outermost (includes every other mod's hook on that function) and
@@ -64,6 +66,7 @@ struct StatsSnapshot {
     std::uint64_t rdRenderThreadUs = 0, rdWaitUs = 0, rdSamples = 0;
     double rdGpuMs = -1, rdTargetMs = -1;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
+    std::uint64_t batchSkipped = 0, nativeShadowEntries = 0;
 };
 
 struct Runtime {
@@ -93,6 +96,15 @@ void onFrameEnd(std::uint64_t frame);
 void requestCacheReset();
 // Set when the entity render queue did not look like the SDK layout (queue filtering is off).
 std::optional<std::size_t> renderQueueLayoutProblem();
+// True when the data-driven batch may skip this actor: the option is on, the queue hook switched
+// the actor to ShadowOnly this frame, the world view is being drawn on the game thread, and the
+// game has not produced shadow-only entries of its own recently (shadow maps are off).
+bool shouldSkipBatchAdd(Actor const* actor);
+// Batch skip hook (BatchSkipHook.cpp). Installed on first use, after version and byte checks.
+void ensureBatchSkipHook();
+void allowBatchSkipHook(); // called on enable
+bool uninstallBatchSkipHook();
+std::string batchSkipHookStatus();
 
 struct InFlight {
     InFlight() { runtime().inFlight.fetch_add(1, std::memory_order_acq_rel); }
