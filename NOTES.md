@@ -234,3 +234,14 @@
 - VV オン、壁の向こうに Mob が多い場所: 80 FPS、フレーム 12.47 ms（world view 3.10、level pre-render 2.92、UI 2.57、end frame 1.57）。RenderDragon の描画スレッドは 9.57 ms（バニラ設定では 2.2 ms）。メインスレッドの待ちは 0.01 ms で、VV でもメインスレッドが FPS を決めている。
 - ゲーム自身の ShadowOnly エントリは 0/フレーム。VV でもキューはすべて FullDraw で、影マップは同じエントリから描かれるとみられる。このため「ゲームの ShadowOnly エントリで影マップを検出する」仕組みは VV を検出できず、準備処理の省略が動いていた（40.4 体/フレーム）。隠れた Mob の影が消えていた可能性がある（未確認）。
 - 対応: `IOptionRegistry::isVibrantVisualsEnabledAndSupported()` を 30 フレームごとに読み、VV のときは準備処理の省略を止める。キューの ShadowOnly への切り替えは続ける（影を残して本体の描画だけを省く想定。VV で影が残るかは未確認）。
+
+### VV のプロファイル（profile-20261201-181849、10 秒、全 Mod 入り）
+
+- スレッド: メイン 100%。Rendering Pool(0) 56% と (1) 48%、Streaming Pool 0〜6 は各 45% 前後、MC_SERVER 15%。GPU 3D は 74%。VV でもメインスレッドが詰まっていて、GPU には余裕がある。
+- メインスレッドの内訳（inclusive）:
+  - `GameRenderer::renderCurrentFrame` 70%
+  - `mce::RenderGraph::preRenderUpdate` 23.5% → `LevelRenderer::preRenderUpdate` 22.4% → 0x53344e0（24 KB、`RenderChunkInstanced::promoteSortedGeometry` を呼ぶ地形チャンクの処理。arke.dll+0x71080 がフックしているが、Arke 自身の時間はほぼない）19.2%、うち自己時間 8.2%。その中の 0x537dde0 → 0x537dad0 9.9% は、チャンクの地形レイヤーごとに `RenderChunkSorter::getRangeIndices` と `TerrainMaterialVariationManager::getMaterial` を呼ぶ。
+  - `LevelRendererCamera::$render` 23.6% → エンティティ 0x53e0df0 17.7%（0x6eba910 17.1%）
+  - `UIScene::$render` 18%
+  - `MinecraftGame::endFrame` 14.9%（arke.dll+0x5d720 → 0x66226b0 14.2%）
+- 解釈: VV で増えたのは、地形チャンクごと・レイヤーごとの描画リスト作り（メインスレッド約 2.4 ms）。VV は影のカスケードなどで、地形リストを視点ごとに何度も作っているとみられる（未確認）。エンティティの準備は、このときまだ省略が有効だった（VV 検出前の版）。
