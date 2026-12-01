@@ -340,6 +340,42 @@ void testBench() {
         if (r) CHECK(r->find("OFF 50.0 FPS") != std::string::npos);
     }
 
+    // Interleaved rounds: OFF ON, ON OFF, ... A scene that slows down steadily during the run
+    // must not show up as a difference when both sides run at the same speed.
+    {
+        Bench rounds;
+        auto t3 = Bench::Clock::time_point{} + seconds(10);
+        rounds.start(t3, 8, 0.5, 4);
+        CHECK(rounds.rounds() == 4);
+        std::vector<bool> order;
+        bool last = !rounds.bypass();
+        std::optional<std::string> r;
+        double frameMs = 10;
+        for (int i = 0; i < 20000 && !r; ++i) {
+            if (rounds.bypass() != last) order.push_back(last = rounds.bypass());
+            frameMs += 0.001; // drift
+            t3 += microseconds(static_cast<long long>(frameMs * 1000));
+            r = rounds.frame(t3);
+        }
+        CHECK(r.has_value());
+        CHECK(!rounds.running());
+        // Starts OFF, then ON, ON, OFF, OFF, ON, ON, OFF.
+        CHECK(order.size() >= 5);
+        if (order.size() >= 5) CHECK(order[0] && !order[1] && order[2] && !order[3] && order[4]);
+        if (r) {
+            CHECK(r->find(" | rounds ") != std::string::npos);
+            auto const at = r->find("| ") ;
+            CHECK(at != std::string::npos);
+            // Drift cancels: the overall difference stays within 1%.
+            auto const pct = r->find('%', r->find("ms) | ", r->find("ON ")));
+            if (pct != std::string::npos) {
+                auto const begin = r->rfind(' ', pct);
+                double const gain = std::stod(r->substr(begin + 1, pct - begin - 1));
+                CHECK(gain > -1.0 && gain < 1.0);
+            }
+        }
+    }
+
     auto summary = summarize({10, 10, 10, 10, 10, 10, 10, 10, 10, 100});
     CHECK(summary.frames == 10);
     CHECK(summary.onePercentLowFps == 10.0);

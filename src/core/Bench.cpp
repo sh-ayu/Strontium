@@ -24,19 +24,27 @@ FrameSummary summarize(std::vector<double> const& frameMs) {
     return out;
 }
 
-void Bench::start(Clock::time_point now, double measureSeconds, double warmSeconds) {
-    mMeasure = measureSeconds;
+void Bench::start(Clock::time_point now, double measureSeconds, double warmSeconds, int rounds) {
+    mRounds = std::max(1, rounds);
+    mMeasure = measureSeconds / mRounds;
     mWarm = warmSeconds;
     mOff.clear();
     mOn.clear();
-    enter(Phase::WarmOff, now);
+    mRoundOff.clear();
+    mRoundOn.clear();
     mLastFrame.reset();
+    enterSegment(0, now);
 }
 
 void Bench::enter(Phase phase, Clock::time_point now) {
     // The previous frame time is kept, so the first interval of a phase is not lost.
     mPhase = phase;
     mPhaseStart = now;
+}
+
+void Bench::enterSegment(int segment, Clock::time_point now) {
+    mSegment = segment;
+    enter(segmentIsOff(segment) ? Phase::WarmOff : Phase::WarmOn, now);
 }
 
 std::optional<std::string> Bench::frame(Clock::time_point now) {
@@ -51,23 +59,44 @@ std::optional<std::string> Bench::frame(Clock::time_point now) {
 
     switch (mPhase) {
     case Phase::WarmOff:
-        if (elapsed >= mWarm) enter(Phase::MeasureOff, now);
+    case Phase::WarmOn:
+        if (elapsed >= mWarm) {
+            bool const off = mPhase == Phase::WarmOff;
+            mSegmentStartIndex = off ? mOff.size() : mOn.size();
+            enter(off ? Phase::MeasureOff : Phase::MeasureOn, now);
+        }
         break;
     case Phase::MeasureOff:
-        if (elapsed >= mMeasure) enter(Phase::WarmOn, now);
-        break;
-    case Phase::WarmOn:
-        if (elapsed >= mWarm) enter(Phase::MeasureOn, now);
-        break;
     case Phase::MeasureOn:
         if (elapsed >= mMeasure) {
-            mPhase = Phase::Idle;
-            return formatReport(summarize(mOff), summarize(mOn));
+            bool const off = mPhase == Phase::MeasureOff;
+            auto& all = off ? mOff : mOn;
+            std::vector<double> const part(all.begin() + static_cast<std::ptrdiff_t>(mSegmentStartIndex), all.end());
+            (off ? mRoundOff : mRoundOn).push_back(summarize(part).averageFps);
+            if (mSegment + 1 < 2 * mRounds) {
+                enterSegment(mSegment + 1, now);
+            } else {
+                mPhase = Phase::Idle;
+                auto report = formatReport(summarize(mOff), summarize(mOn));
+                if (mRounds > 1) report += formatRounds(mRoundOff, mRoundOn);
+                return report;
+            }
         }
         break;
     case Phase::Idle: break;
     }
     return std::nullopt;
+}
+
+std::string formatRounds(std::vector<double> const& off, std::vector<double> const& on) {
+    std::string out = " | rounds";
+    char buffer[32];
+    for (std::size_t i = 0; i < std::min(off.size(), on.size()); ++i) {
+        double const gain = off[i] > 0 ? (on[i] / off[i] - 1.0) * 100.0 : 0;
+        std::snprintf(buffer, sizeof buffer, " %+.1f", gain);
+        out += buffer;
+    }
+    return out;
 }
 
 std::string formatReport(FrameSummary const& off, FrameSummary const& on) {

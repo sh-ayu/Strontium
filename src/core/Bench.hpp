@@ -19,13 +19,16 @@ struct FrameSummary {
 
 FrameSummary summarize(std::vector<double> const& frameMs);
 
-// Runs OFF (optimizations bypassed) then ON, each with a short warm-up, measuring frame times.
+// Runs OFF (optimizations bypassed) and ON, each with a short warm-up, measuring frame times.
+// With several rounds the order alternates (OFF ON, ON OFF, ...) so slow drift in the scene or
+// the machine (chunks loading, mobs moving, clocks changing) cancels out instead of biasing one side.
 class Bench {
 public:
     using Clock = std::chrono::steady_clock;
     enum class Phase { Idle, WarmOff, MeasureOff, WarmOn, MeasureOn };
 
-    void start(Clock::time_point now, double measureSeconds, double warmSeconds = 2.0);
+    // measureSeconds is the total measured time per side, split evenly over the rounds.
+    void start(Clock::time_point now, double measureSeconds, double warmSeconds = 2.0, int rounds = 1);
     void cancel() { mPhase = Phase::Idle; }
 
     // Call once per frame. Returns a report when the run finishes.
@@ -34,18 +37,27 @@ public:
     bool running() const { return mPhase != Phase::Idle; }
     // True while the optimizations should be bypassed.
     bool bypass() const { return mPhase == Phase::WarmOff || mPhase == Phase::MeasureOff; }
+    int rounds() const { return mRounds; }
     Phase phase() const { return mPhase; }
 
 private:
     void enter(Phase phase, Clock::time_point now);
+    bool segmentIsOff(int segment) const { return ((segment % 2) == 0) == ((segment / 2) % 2 == 0); }
+    void enterSegment(int segment, Clock::time_point now);
 
     Phase mPhase = Phase::Idle;
     Clock::time_point mPhaseStart{};
     std::optional<Clock::time_point> mLastFrame;
     double mMeasure = 10, mWarm = 2;
+    int mRounds = 1, mSegment = 0;
     std::vector<double> mOff, mOn;
+    // Per-round FPS of each side, for the spread between rounds.
+    std::vector<double> mRoundOff, mRoundOn;
+    std::size_t mSegmentStartIndex = 0;
 };
 
 std::string formatReport(FrameSummary const& off, FrameSummary const& on);
+// Adds the gain of each round, e.g. " | rounds +4.1 -0.5 +3.0".
+std::string formatRounds(std::vector<double> const& off, std::vector<double> const& on);
 
 } // namespace sr

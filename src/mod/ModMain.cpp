@@ -439,7 +439,8 @@ void Mod::afterFrame() {
             auto const* settings = rt.settings.load(std::memory_order_acquire);
             if (settings && settings->active) {
                 mBenchSettings = settings;
-                mBench.start(now, *start);
+                // Rounds of about 5 s per side, alternating the order, with a 1 s warm-up each.
+                mBench.start(now, *start, 1.0, std::max(1, static_cast<int>(*start / 5)));
                 rt.bypass.store(true, std::memory_order_relaxed);
             } else {
                 queueMessage("Strontium is off. Run /stro on before the benchmark.");
@@ -707,9 +708,9 @@ bool Mod::handlePacket(Packet const& packet) {
             mBenchStartRequest = command.seconds;
         }
         lines.push_back(fmt::format(
-            "Benchmark started: {0} s with Strontium bypassed, then {0} s active (2 s warm-up each). "
-            "Keep the camera still and use an uncapped frame rate.",
-            command.seconds
+            "Benchmark started: {0} s with Strontium bypassed and {0} s active, alternating in {1} round(s) "
+            "(1 s warm-up each). Keep the camera still and use an uncapped frame rate.",
+            command.seconds, std::max(1, static_cast<int>(command.seconds / 5))
         ));
         break;
     }
