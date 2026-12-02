@@ -1048,6 +1048,36 @@ void runOcclusionBenchmark() {
     );
 }
 
+void testBehindCameraAndVisualsConfig() {
+    using namespace sr;
+    Vec3d const eye{0, 64, 0};
+    Vec3d const forward{0, 0, 1}; // looking toward +Z
+    // Box in front: not behind
+    CHECK(!isBoxBehindCamera(eye, forward, {{-1, 63, 2}, {1, 65, 4}}));
+    // Box straddling camera plane: not behind
+    CHECK(!isBoxBehindCamera(eye, forward, {{-1, 63, -2}, {1, 65, 0.2}}));
+    // Box just behind within 0.5 margin: conservatively kept
+    CHECK(!isBoxBehindCamera(eye, forward, {{-1, 63, -2}, {1, 65, -0.3}}));
+    // Box fully behind beyond 0.5 margin: behind
+    CHECK(isBoxBehindCamera(eye, forward, {{-1, 63, -4}, {1, 65, -0.6}}));
+    // Diagonal forward vector (normalized)
+    double const inv = 1.0 / std::sqrt(2.0);
+    Vec3d const diag{inv, 0, inv};
+    CHECK(isBoxBehindCamera(eye, diag, {{-5, 63, -5}, {-2, 65, -2}}));
+    CHECK(!isBoxBehindCamera(eye, diag, {{2, 63, 2}, {5, 65, 5}}));
+    // Invalid / non-unit forward vectors: conservatively false
+    CHECK(!isBoxBehindCamera(eye, {0, 0, 0}, {{-4, 63, -4}, {-2, 65, -2}}));
+    CHECK(!isBoxBehindCamera(eye, {0, 0, 2}, {{-4, 63, -4}, {-2, 65, -2}}));
+    CHECK(!isBoxBehindCamera(eye, {std::numeric_limits<double>::quiet_NaN(), 0, 1}, {{-4, 63, -4}, {-2, 65, -2}}));
+
+    // Old config loads cleanly with new defaults
+    auto const oldCfg = parseConfig(R"({"version":1,"enabled":true})");
+    CHECK(oldCfg.entityCulling.cullBehindCamera);
+    CHECK(!oldCfg.particleCulling.disableAll);
+    CHECK(!oldCfg.visuals.disableRainEffects);
+    CHECK(!oldCfg.visuals.disableSky);
+}
+
 } // namespace
 
 int main() {
@@ -1061,6 +1091,7 @@ int main() {
     testBench();
     testOcclusionEquivalence();
     runOcclusionBenchmark();
+    testBehindCameraAndVisualsConfig();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

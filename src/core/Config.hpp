@@ -11,6 +11,8 @@ struct EntityCullingConfig {
     // Skip actors hidden behind opaque full blocks (ray tests against the client's own block data).
     bool occlusion = true;
     bool occludePlayers = true;
+    // Skip actors completely behind the camera plane before running occlusion ray tests.
+    bool cullBehindCamera = true;
     // Skip actors farther than the per-category distance. 0 disables the limit for that category.
     bool distanceCulling = true;
     int mobDistance = 128;
@@ -39,6 +41,15 @@ struct ParticleCullingConfig {
     bool enabled = true;
     // Emitters farther than this are not drawn; they keep ticking so effects stay in sync.
     int maxDistance = 96;
+    // Off by default: skips drawing all particle emitters.
+    bool disableAll = false;
+};
+
+struct VisualsConfig {
+    // Off by default: skips rain/snow splash particle updates in LevelRendererCamera::doRainUpdate.
+    bool disableRainEffects = false;
+    // Off by default: skips sky rendering in LevelRendererCamera::renderSky.
+    bool disableSky = false;
 };
 
 struct OcclusionConfig {
@@ -64,6 +75,7 @@ struct ConfigData {
     EntityCullingConfig entityCulling;
     BlockEntityCullingConfig blockEntityCulling;
     ParticleCullingConfig particleCulling;
+    VisualsConfig visuals;
     OcclusionConfig occlusion;
     SystemConfig system;
 };

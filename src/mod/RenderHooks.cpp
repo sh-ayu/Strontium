@@ -158,10 +158,14 @@ bool isLocalOrMounted(Actor const& actor) {
     return actor.getVehicle() == local;
 }
 
-enum class ActorDecision { Draw, Distance, Occluded };
+enum class ActorDecision { Draw, Distance, BehindCamera, Occluded };
 
 // Game thread only. Shared by the render queue filter and the per-draw hook.
-ActorDecision decideActor(Vec3d const& eye, Actor& actor, Settings const& settings) {
+// `allowOcclusionFn` is invoked lazily right before ray tests so distance/behind-camera culls
+// never pay for extra checks (such as Vibrant Visuals darkness lookups).
+template <class AllowOcclusionFn>
+ActorDecision decideActor(Vec3d const& eye, std::optional<Vec3d> const& forward, Actor& actor, Settings const& settings,
+                          AllowOcclusionFn&& allowOcclusionFn) {
     if (isLocalOrMounted(actor)) return ActorDecision::Draw;
     auto const& config = settings.config.entityCulling;
     auto const category = categorize(static_cast<std::uint32_t>(actor.getEntityTypeId()), actor.isPlayer());
@@ -182,18 +186,27 @@ ActorDecision decideActor(Vec3d const& eye, Actor& actor, Settings const& settin
     if (beyond(distSq, distanceLimit(config, category))) return ActorDecision::Distance;
 
     // Actors with no hitbox are usually server-side displays whose model is unrelated to their
-    // position box, so they are never occlusion culled.
-    if (!config.occlusion || !usableBox || (category == ActorCategory::Player && !config.occludePlayers)) {
+    // position box, so they are never behind-camera or occlusion culled.
+    if (!usableBox || (category == ActorCategory::Player && !config.occludePlayers)) {
         return ActorDecision::Draw;
     }
     auto const& occlusion = settings.config.occlusion;
-    if (distSq > static_cast<double>(occlusion.maxDistance) * occlusion.maxDistance) return ActorDecision::Draw;
+    double const m = occlusion.actorMargin;
+    Box const expanded{{box.min.x - m, box.min.y - m, box.min.z - m}, {box.max.x + m, box.max.y + m, box.max.z + m}};
+
+    // Fast dot-product check: completely behind the camera plane -> off-screen without ray tests.
+    if (config.cullBehindCamera && forward && isBoxBehindCamera(eye, *forward, expanded)) {
+        return ActorDecision::BehindCamera;
+    }
+
+    if (!config.occlusion || distSq > static_cast<double>(occlusion.maxDistance) * occlusion.maxDistance) {
+        return ActorDecision::Draw;
+    }
+    if (!allowOcclusionFn()) return ActorDecision::Draw;
 
     auto const& region = actor.getDimensionBlockSourceConst();
     auto const frame = runtime().frame.load(std::memory_order_relaxed);
     if (!occlusionUsable(region, eye, frame)) return ActorDecision::Draw;
-    double const m = occlusion.actorMargin;
-    Box const expanded{{box.min.x - m, box.min.y - m, box.min.z - m}, {box.max.x + m, box.max.y + m, box.max.z + m}};
     if (!occlusionVisible(gOcclusion.actors, static_cast<Actor const*>(&actor), region, eye, expanded, settings, frame)) {
         return ActorDecision::Occluded;
     }
@@ -215,8 +228,9 @@ bool shouldSkipActor(BaseActorRenderContext const& context, Actor& actor) {
     } charge;
     auto const eye = cameraOf(context);
     if (!eye) return false;
-    switch (decideActor(*eye, actor, *settings)) {
+    switch (decideActor(*eye, std::nullopt, actor, *settings, [] { return true; })) {
     case ActorDecision::Distance: counters.actorsDistance.add(); return true;
+    case ActorDecision::BehindCamera:
     case ActorDecision::Occluded: counters.actorsOccluded.add(); return true;
     case ActorDecision::Draw: return false;
     }
@@ -409,8 +423,14 @@ LL_TYPE_INSTANCE_HOOK(
     float               alpha
 ) {
     InFlight guard;
-    if (auto const* settings = activeSettings();
-        settings && settings->config.particleCulling.enabled && settings->config.particleCulling.maxDistance > 0) {
+    if (auto const* settings = activeSettings(); settings && settings->config.particleCulling.enabled) {
+        if (settings->config.particleCulling.disableAll) {
+            auto& counters = runtime().counters;
+            counters.particlesSeen.add();
+            counters.particlesCulled.add();
+            return;
+        }
+        if (settings->config.particleCulling.maxDistance > 0) {
         if (auto const eye = gCamera.current(runtime().frame.load(std::memory_order_relaxed))) {
             auto& counters = runtime().counters;
             counters.particlesSeen.add();
@@ -435,6 +455,7 @@ LL_TYPE_INSTANCE_HOOK(
                 counters.particlesCulled.add();
                 return;
             }
+        }
         }
     }
     origin(renderData, alpha);
@@ -502,7 +523,10 @@ LL_TYPE_INSTANCE_HOOK(
     // of a hidden actor is skipped and its shadow kept). Otherwise the queue is left alone.
     // With Vibrant Visuals the switch keeps the shadow and drops the main draw of a hidden actor.
     bool const vibrant = runtime().vibrantVisuals.load(std::memory_order_relaxed);
-    bool const useful = (batchSkipHookInstalled() && !arkeShadersActive()) || nativeShadowsRecent() || vibrant;
+    bool const checkDark = vibrant && settings && settings->config.entityCulling.skipHiddenPreparation
+                        && settings->config.entityCulling.skipUnlitInVibrantVisuals;
+    bool const batchActive = batchSkipHookInstalled() && !arkeShadersActive();
+    bool const useful = (batchActive && (!vibrant || checkDark)) || nativeShadowsRecent();
     auto const eye = settings && settings->config.entityCulling.enabled && useful
                          ? gCamera.current(runtime().frame.load(std::memory_order_relaxed))
                          : std::nullopt;
@@ -546,9 +570,13 @@ LL_TYPE_INSTANCE_HOOK(
     auto& switched = gQueueSwitched;
     std::unordered_set<Actor const*> next;
     std::unordered_set<Actor const*> nextDark;
-    bool const checkDark = runtime().vibrantVisuals.load(std::memory_order_relaxed)
-                        && settings->config.entityCulling.skipHiddenPreparation
-                        && settings->config.entityCulling.skipUnlitInVibrantVisuals;
+    std::optional<Vec3d> forward;
+    {
+        auto const& f = mWorldSpaceCamera.get().mForward.get();
+        if (std::isfinite(f.x) && std::isfinite(f.y) && std::isfinite(f.z)) {
+            forward = Vec3d{f.x, f.y, f.z};
+        }
+    }
     for (auto&& [actor, context] : queue) {
         Actor* target = actor.get();
         if (!target) continue;
@@ -562,14 +590,32 @@ LL_TYPE_INSTANCE_HOOK(
             continue;
         }
         counters.queueSeen.add();
+        // Lazy darkness check: evaluated at most once per actor, only when occlusion ray tests are
+        // about to run or after the actor is already culled by distance/behind-camera in VV.
+        std::optional<bool> darkCached;
+        auto isDark = [&]() -> bool {
+            if (!darkCached) {
+                bool d = false;
+                try {
+                    d = skyDark(*target);
+                } catch (...) {
+                    d = false;
+                }
+                darkCached = d;
+            }
+            return *darkCached;
+        };
         ActorDecision decision = ActorDecision::Draw;
         try {
-            decision = decideActor(*eye, *target, *settings);
+            decision = decideActor(*eye, forward, *target, *settings, [&] {
+                return !vibrant || (checkDark && isDark());
+            });
         } catch (...) {
             decision = ActorDecision::Draw;
         }
         switch (decision) {
         case ActorDecision::Distance: counters.queueDistance.add(); break;
+        case ActorDecision::BehindCamera: counters.queueBehindCamera.add(); break;
         case ActorDecision::Occluded: counters.queueOccluded.add(); break;
         case ActorDecision::Draw: break;
         }
@@ -578,16 +624,9 @@ LL_TYPE_INSTANCE_HOOK(
         } else {
             context = ShadowContext::ShadowOnly;
             next.insert(target);
-            if (checkDark) {
-                bool dark = false;
-                try {
-                    dark = skyDark(*target);
-                } catch (...) {
-                }
-                if (dark) {
-                    nextDark.insert(target);
-                    counters.queueSkyDark.add();
-                }
+            if (checkDark && isDark()) {
+                nextDark.insert(target);
+                counters.queueSkyDark.add();
             }
         }
     }
@@ -627,6 +666,39 @@ bool install(bool& ok) {
     return ok;
 }
 
+// ---- Optional visual toggles (Sodium Extra style, off by default) -----------------------------
+
+LL_TYPE_INSTANCE_HOOK(
+    RainUpdateHook,
+    ll::memory::HookPriority::Normal,
+    LevelRendererCamera,
+    &LevelRendererCamera::doRainUpdate,
+    LevelRendererCamera::RainState
+) {
+    InFlight guard;
+    if (auto const* settings = activeSettings(); settings && settings->config.visuals.disableRainEffects) {
+        return {};
+    }
+    return origin();
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    SkyRenderHook,
+    ll::memory::HookPriority::Normal,
+    LevelRendererCamera,
+    &LevelRendererCamera::renderSky,
+    void,
+    ScreenContext&                             screenContext,
+    ViewRenderObject const&                    renderObj,
+    BaseSceneDirectionalLightRenderData const& sceneDirectionalLightRenderData
+) {
+    InFlight guard;
+    if (auto const* settings = activeSettings(); settings && settings->config.visuals.disableSky) {
+        return;
+    }
+    origin(screenContext, renderObj, sceneDirectionalLightRenderData);
+}
+
 } // namespace
 
 bool installRenderHooks() {
@@ -637,7 +709,11 @@ bool installRenderHooks() {
     bool const actorShort = install<ActorDrawShortHook>(ok);
     bool const blocks = install<BlockActorDrawHook>(ok);
     bool const particles = install<ParticleExtractHook>(ok);
+    bool const rain = install<RainUpdateHook>(ok);
+    bool const sky = install<SkyRenderHook>(ok);
     if (ok) return true;
+    if (sky) SkyRenderHook::unhook();
+    if (rain) RainUpdateHook::unhook();
     if (particles) ParticleExtractHook::unhook();
     if (blocks) BlockActorDrawHook::unhook();
     if (actorShort) ActorDrawShortHook::unhook();
@@ -648,7 +724,9 @@ bool installRenderHooks() {
 }
 
 bool uninstallRenderHooks() {
-    bool ok = ParticleExtractHook::unhook();
+    bool ok = SkyRenderHook::unhook();
+    ok = RainUpdateHook::unhook() && ok;
+    ok = ParticleExtractHook::unhook() && ok;
     ok = BlockActorDrawHook::unhook() && ok;
     ok = ActorDrawShortHook::unhook() && ok;
     ok = ActorDrawHook::unhook() && ok;

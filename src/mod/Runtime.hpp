@@ -29,7 +29,7 @@ struct Counter {
 
 struct Counters {
     Counter actorsSeen, actorsDistance, actorsOccluded, actorsOtherPass;
-    Counter queueSeen, queueDistance, queueOccluded;
+    Counter queueSeen, queueDistance, queueBehindCamera, queueOccluded;
     Counter blocksSeen, blocksDistance, blocksOccluded, blocksOtherPass, blocksKeptForMetadata;
     Counter particlesSeen, particlesCulled;
     Counter rayLookups, budgetExhausted, worldLookups;
@@ -56,7 +56,7 @@ struct StatsSnapshot {
     std::uint64_t frames = 0;
     double seconds = 0;
     std::uint64_t actorsSeen = 0, actorsDistance = 0, actorsOccluded = 0, actorsOtherPass = 0;
-    std::uint64_t queueSeen = 0, queueDistance = 0, queueOccluded = 0;
+    std::uint64_t queueSeen = 0, queueDistance = 0, queueBehindCamera = 0, queueOccluded = 0;
     std::uint64_t blocksSeen = 0, blocksDistance = 0, blocksOccluded = 0, blocksOtherPass = 0, blocksKeptForMetadata = 0;
     std::uint64_t particlesSeen = 0, particlesCulled = 0;
     std::uint64_t rayLookups = 0, budgetExhausted = 0, worldLookups = 0;

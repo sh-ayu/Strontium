@@ -51,6 +51,22 @@ inline bool beyond(double distSq, int limit) {
     return limit > 0 && distSq > static_cast<double>(limit) * limit;
 }
 
+// Returns true when every corner of `box` lies strictly behind the camera plane (shifted back by
+// `margin` blocks for safety). Rejects invalid/non-unit inputs conservatively (false).
+inline bool isBoxBehindCamera(Vec3d const& eye, Vec3d const& forward, Box const& box, double margin = 0.5) noexcept {
+    if (!std::isfinite(eye.x) || !std::isfinite(eye.y) || !std::isfinite(eye.z)) return false;
+    if (!std::isfinite(forward.x) || !std::isfinite(forward.y) || !std::isfinite(forward.z)) return false;
+    if (!std::isfinite(box.min.x) || !std::isfinite(box.min.y) || !std::isfinite(box.min.z) ||
+        !std::isfinite(box.max.x) || !std::isfinite(box.max.y) || !std::isfinite(box.max.z)) return false;
+    double const lenSq = forward.x * forward.x + forward.y * forward.y + forward.z * forward.z;
+    if (lenSq < 0.9 || lenSq > 1.1) return false;
+    double const px = forward.x >= 0.0 ? box.max.x : box.min.x;
+    double const py = forward.y >= 0.0 ? box.max.y : box.min.y;
+    double const pz = forward.z >= 0.0 ? box.max.z : box.min.z;
+    double const dot = (px - eye.x) * forward.x + (py - eye.y) * forward.y + (pz - eye.z) * forward.z;
+    return dot < -margin;
+}
+
 // Remembers the last occlusion result for each target so that visible targets are only re-tested
 // every few frames. Hidden targets are re-tested every frame, so they reappear without delay.
 template <class Key>

@@ -72,6 +72,17 @@
                 }
               },
               {
+                "key": "entityCulling.cullBehindCamera",
+                "label": {
+                  "en_US": "Skip entities behind the camera",
+                  "ja_JP": "カメラの背後にいるエンティティを即座に省く"
+                },
+                "description": {
+                  "en_US": "Visually lossless; avoids ray tests and animation work for off-screen entities",
+                  "ja_JP": "見た目は変わりません。背後のMobに対する判定とアニメーション処理を省きます"
+                }
+              },
+              {
                 "key": "entityCulling.skipHiddenPreparation",
                 "label": {
                   "en_US": "Also skip animation work for hidden entities",
@@ -180,6 +191,35 @@
                 "label": {
                   "en_US": "Maximum distance (0 = no limit)",
                   "ja_JP": "描画距離（0で無制限）"
+                }
+              },
+              {
+                "key": "particleCulling.disableAll",
+                "label": {
+                  "en_US": "Disable all particles",
+                  "ja_JP": "すべてのパーティクルを描画しない"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Visuals (optional)",
+              "ja_JP": "描画の省略（任意）"
+            },
+            "options": [
+              {
+                "key": "visuals.disableRainEffects",
+                "label": {
+                  "en_US": "Disable rain splash / weather particle updates",
+                  "ja_JP": "雨・雪の飛沫パーティクル更新を省く"
+                }
+              },
+              {
+                "key": "visuals.disableSky",
+                "label": {
+                  "en_US": "Disable sky rendering",
+                  "ja_JP": "空の描画を省く"
                 }
               }
             ]

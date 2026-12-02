@@ -321,3 +321,14 @@
   - `.stro bench 30`: OFF 94.5 FPS (10.58 ms) / ON 94.7 FPS (10.56 ms)、+0.2%（誤差の範囲）。64 ブロックに影の境界が見える割に FPS 効果が出なかった。
 - 対応: `terrain.limitShadowChunks`（`TerrainQueue.hpp` / `TerrainQueueHook.cpp`）を撤去。`.stro stats` の常時自動ログ出力は維持。
 - 検証: `strontium_tests` 150 チェック、失敗 0。`Strontium.dll` ビルド成功（警告なし）。ゲーム起動中のため未配置。
+
+### 2026-12-02 背後エンティティ即座カリング・VV 明所レイキャスト排除・Sodium Extra 系オプション
+
+- 調査: `LevelRendererCamera::$queueRenderEntities` (`0x537fe50`) はエンティティの視錐台カリングを行っていない。`mce::Camera::updateViewMatrixDependencies` (`0x5a54d20`) の逆アセンブルで `mWorldSpaceCamera.mForward` が正規化済みカメラ前方ベクトルであることを一次確認。
+- 実装（すべて SDK 正式メンバー・MCAPI のみ、未公開 RVA 追加なし）:
+  1. `entityCulling.cullBehindCamera`（既定 `true`、画質完全維持）: `isBoxBehindCamera()` でカメラ平面より後ろ（マージン 0.5 + `actorMargin`）のエンティティをレイキャスト前に即スキップ。
+  2. VV オン時の明所レイキャスト排除: `RenderQueueHook` で暗所判定（`skyDark`）を遮蔽レイキャスト直前に遅延評価し、スキップ対象外の明るい Mob への無駄なレイテスト（約 0.14 ms）を排除。
+  3. 任意視覚オプション（既定 `false`）: `particleCulling.disableAll`、`visuals.disableRainEffects`（`doRainUpdate`）、`visuals.disableSky`（`renderSky`）。
+- GPT-6 Luna 初見レビュー反映: High なし。Medium（`skyDark` の遅延評価化）と Low（`isBoxBehindCamera` の有限性チェック追加）を反映。
+- 検証: `strontium_tests` 163 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
+- 配置: `マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-120840`）。SHA-256 一致: `Strontium.dll` `D5874C00E788369AF4F048F08BE060DD4A184E13259E7513D4D4FBDAC66374A8`、`modmenu.json` `845EBC9D4A7DFD4E574DF804179C83ED1F7D2CDDF00F2D62F3E8A485AB0DE728`。実機確認は未実施。
