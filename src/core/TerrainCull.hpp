@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -36,8 +37,11 @@ inline TerrainCullReason decideTerrainSubChunk(
             }
         }
         if (maxBelowDepth > 0) {
+            // Clamp the reference height to sea level (Y=64) so looking down from mountains or
+            // while flying never culls surface valleys, oceans (Y=62), or the End island.
+            double const refY = std::min(eyeY, 64.0);
             double const topY = static_cast<double>(chunkPosY) + 16.0;
-            if (topY < eyeY - static_cast<double>(maxBelowDepth)) {
+            if (topY < refY - static_cast<double>(maxBelowDepth)) {
                 return TerrainCullReason::Vertical;
             }
         }

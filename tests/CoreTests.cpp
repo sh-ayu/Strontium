@@ -1112,10 +1112,12 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(decideTerrainSubChunk(64, 70.0, 200.0f * 200.0f, 64, 0, 128) == TerrainCullReason::Distance);
     CHECK(decideTerrainSubChunk(64, 70.0, 100.0f * 100.0f, 64, 0, 128) == TerrainCullReason::Keep);
     CHECK(decideTerrainSubChunk(-48, std::numeric_limits<double>::quiet_NaN(), -1.0f, 64, 32, 128) == TerrainCullReason::Keep);
-    // maxBelowDepth: skips deep underground sub-chunks while keeping tall terrain above
+    // maxBelowDepth: skips deep underground sub-chunks while keeping tall terrain & surface valleys
     CHECK(decideTerrainSubChunk(160, 70.0, 100.0f, 0, 32, 0) == TerrainCullReason::Keep);     // high mountain kept
-    CHECK(decideTerrainSubChunk(32, 70.0, 100.0f, 0, 32, 0) == TerrainCullReason::Keep);      // top 48 >= 38 kept
-    CHECK(decideTerrainSubChunk(16, 70.0, 100.0f, 0, 32, 0) == TerrainCullReason::Vertical);  // top 32 < 38 skipped
+    CHECK(decideTerrainSubChunk(48, 130.0, 100.0f, 0, 48, 0) == TerrainCullReason::Keep);     // valley from mountain top kept (refY=64)
+    CHECK(decideTerrainSubChunk(16, 130.0, 100.0f, 0, 48, 0) == TerrainCullReason::Keep);     // top 32 >= 16 kept
+    CHECK(decideTerrainSubChunk(-16, 130.0, 100.0f, 0, 48, 0) == TerrainCullReason::Vertical);// top 0 < 16 skipped
+    CHECK(decideTerrainSubChunk(-48, 0.0, 100.0f, 0, 24, 0) == TerrainCullReason::Vertical);  // underground uses eyeY=0: top -32 < -24
 
     // shouldCullFoliageLayer: only foliage layers beyond distance
     CHECK(!shouldCullFoliageLayer(false, 200.0f * 200.0f, 64));

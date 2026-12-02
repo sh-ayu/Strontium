@@ -281,8 +281,8 @@
                   "ja_JP": "足元より下のサブチャンク描画上限（ブロック、0で無効）"
                 },
                 "description": {
-                  "en_US": "Skips only sub-chunks strictly deeper than N blocks below you, keeping tall mountains and sky intact",
-                  "ja_JP": "足元よりNブロックより深い地下だけ省きます（高い山や建築の上部は維持）"
+                  "en_US": "Skips only deep underground sub-chunks below min(your Y, 64) - N, keeping surface valleys, oceans and mountains intact",
+                  "ja_JP": "Y=64（海面付近）または現在高度の低い方よりNブロックより深い地下だけ省きます（山の上から見下ろしても谷底や海は維持）"
                 }
               },
               {
