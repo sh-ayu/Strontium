@@ -39,7 +39,7 @@ struct Counters {
     Counter rdRenderThreadUs, rdWaitUs, rdSamples;
     Counter actorDrawNs, actorDrawCount, checkNs;
     Counter batchSkipped, nativeShadowEntries, queueSkyDark;
-    Counter terrainChunksTotal, terrainChunksPlayer, terrainChunksShadowOnly, terrainChunksSkipped;
+    Counter terrainChunksTotal, terrainChunksPlayer, terrainChunksShadowOnly, terrainShadowStripped, terrainChunksSkipped;
 };
 
 // UI functions timed twice: outermost (includes every other mod's hook on that function) and
@@ -68,7 +68,8 @@ struct StatsSnapshot {
     double rdGpuMs = -1, rdTargetMs = -1;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
     std::uint64_t batchSkipped = 0, nativeShadowEntries = 0, queueSkyDark = 0;
-    std::uint64_t terrainChunksTotal = 0, terrainChunksPlayer = 0, terrainChunksShadowOnly = 0, terrainChunksSkipped = 0;
+    std::uint64_t terrainChunksTotal = 0, terrainChunksPlayer = 0, terrainChunksShadowOnly = 0,
+                  terrainShadowStripped = 0, terrainChunksSkipped = 0;
 };
 
 // Which part of the frame the game thread is in, set by the timing hooks (ProfileHooks.cpp) and

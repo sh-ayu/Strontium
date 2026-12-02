@@ -132,7 +132,6 @@ private:
     bool mQueueProblemLogged = false;
     std::optional<Clock::time_point> mStatsDueAt; // guarded by mMutex
     bool mUiProfileRequest = false;                // guarded by mMutex
-    bool mLogStats = false;                        // guarded by mMutex: next statistics also go to the log
     std::jthread mSampler;                         // /stro sample worker
     std::atomic<bool> mSamplerBusy{false};
     std::optional<Clock::time_point> mUiProfileStartAt, mUiProfileEndAt; // game thread only
@@ -410,6 +409,7 @@ void Mod::afterFrame() {
         s.terrainChunksTotal = c.terrainChunksTotal.take();
         s.terrainChunksPlayer = c.terrainChunksPlayer.take();
         s.terrainChunksShadowOnly = c.terrainChunksShadowOnly.take();
+        s.terrainShadowStripped = c.terrainShadowStripped.take();
         s.terrainChunksSkipped = c.terrainChunksSkipped.take();
         s.updateNs = c.updateNs.take();
         s.worldPassNs = c.worldPassNs.take();
@@ -512,13 +512,8 @@ void Mod::afterFrame() {
         }
     }
     if (statsDue) {
-        bool log;
-        {
-            std::lock_guard lock(mMutex);
-            log = std::exchange(mLogStats, false);
-        }
         for (auto& line : statsText()) {
-            if (log) logger().info("Stats: {}", line);
+            logger().info("Stats: {}", line);
             queueMessage(std::move(line));
         }
     }
@@ -594,9 +589,9 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
-        fmt::format("Terrain queue/frame: {:.1f} chunks (player {:.1f}, shadow-only {:.1f}, skipped {:.1f}) | hook: {}",
+        fmt::format("Terrain queue/frame: {:.1f} chunks (player {:.1f}, shadow-only {:.1f}, shadow-stripped {:.1f}, skipped {:.1f}) | hook: {}",
                     s.terrainChunksTotal / f, s.terrainChunksPlayer / f, s.terrainChunksShadowOnly / f,
-                    s.terrainChunksSkipped / f, terrainQueueHookStatus()),
+                    s.terrainShadowStripped / f, s.terrainChunksSkipped / f, terrainQueueHookStatus()),
         fmt::format("Cost {:.3f} ms/frame ({:.0f} cell tests, {:.0f} world lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
                     s.checkNs / 1e6 / f, s.rayLookups / f, s.worldLookups / f, s.budgetExhausted, avgDrawUs),
         fmt::format("Frame {:.2f} ms = game update {:.2f} ms (world view {:.2f}, entity queue {:.2f}, rest {:.2f}) + {:.2f} ms outside update | queue carried over {:.1f}/frame",
@@ -685,7 +680,6 @@ bool Mod::handlePacket(Packet const& packet) {
             std::lock_guard lock(mMutex);
             mStatsDueAt = Clock::now() + 2s;
             mUiProfileRequest = true;
-            mLogStats = true;
         }
         if (mSampler.joinable()) mSampler.join();
         auto const dir = mSelf->getModDir() / "profiles";

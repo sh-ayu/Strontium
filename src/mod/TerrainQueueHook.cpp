@@ -1,14 +1,12 @@
-// Strontium - Vibrant Visuals shadow-only terrain chunk distance culling.
+// Strontium - Vibrant Visuals terrain shadow distance limiting hook.
 //
-// In Vibrant Visuals / Deferred rendering, LevelBuilder::_prepareRenderChunkRenderList merges the
-// visible sub-chunks of the player camera (camera bit 0) and shadow cameras (bits 1..2) into one
-// list and queues every sub-chunk through LevelRendererCamera::queueChunk (RVA 0x537dde0 in
-// 1.26.60.05). Sub-chunks with (mVisibleCameraSet & 1) == 0 are outside the player camera's view
-// and only contribute to shadow maps.
-//
-// Returning early from queueChunk is already how the game skips unready chunks (no return value,
-// no caller-side state to unwind). Skipping distant shadow-only chunks reduces both main-thread
-// chunk queueing and RenderDragon render-thread shadow draw submission.
+// Hooks LevelRendererCamera::queueChunk (RVA 0x537dde0 in Minecraft.Windows.exe 1.26.60.05) on the
+// game thread. Beyond terrain.shadowChunkDistance blocks:
+//  - Shadow-only sub-chunks (only bits 1..2 set in RenderChunkShared::mVisibleCameraSet) return
+//    early without queueing.
+//  - Player-visible sub-chunks that also have shadow bits set temporarily clear bits 1..2 on
+//    RenderChunkShared::mVisibleCameraSet across the call to original queueChunk and restore the
+//    original byte via RAII immediately on return.
 
 #include "core/TerrainQueue.hpp"
 #include "mod/Runtime.hpp"
@@ -25,6 +23,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 
 namespace sr {
 namespace {
@@ -57,27 +56,47 @@ bool gClosed = true;
 std::atomic<bool> gInstalled{false};
 std::string gStatus = "not requested";
 
+struct ScopedMaskRestore {
+    std::uint8_t* slot;
+    std::uint8_t original;
+    ScopedMaskRestore(std::uint8_t* p, std::uint8_t orig, std::uint8_t masked) noexcept : slot(p), original(orig) {
+        *slot = masked;
+    }
+    ~ScopedMaskRestore() noexcept { *slot = original; }
+    ScopedMaskRestore(ScopedMaskRestore const&) = delete;
+    ScopedMaskRestore& operator=(ScopedMaskRestore const&) = delete;
+};
+
 void detour(void* camera, void* collection, void const* rci, float farDistance2, float currentTime,
             void const* baseVariation, void const* fadeVariation) {
     InFlight guard;
     auto& rt = runtime();
     auto const* settings = rt.settings.load(std::memory_order_acquire);
     if (settings && settings->active && !rt.bypass.load(std::memory_order_relaxed)
-        && settings->config.terrain.limitShadowChunks && rci) {
+        && settings->config.terrain.limitShadowChunks && rci
+        && rt.gameThread.load(std::memory_order_relaxed) == std::this_thread::get_id()) {
         auto const* rciBytes = static_cast<std::uint8_t const*>(rci);
-        auto const* shared = *reinterpret_cast<std::uint8_t const* const*>(rciBytes + 0x10);
+        auto* shared = *reinterpret_cast<std::uint8_t* const*>(rciBytes + 0x10);
         if (shared) {
             std::uint8_t const mask = shared[0x3f];
             float const dist2 = *reinterpret_cast<float const*>(rciBytes);
             rt.counters.terrainChunksTotal.add(1);
-            if ((mask & 1u) != 0) {
+            if ((mask & kPlayerCameraBit) != 0) {
                 rt.counters.terrainChunksPlayer.add(1);
-            } else if (mask != 0 && (mask & ~0x06u) == 0) {
+            } else if (mask != 0 && (mask & ~kShadowCameraBits) == 0) {
                 rt.counters.terrainChunksShadowOnly.add(1);
-                if (shouldSkipShadowOnlyChunk(mask, dist2, settings->config.terrain.shadowChunkDistance)) {
-                    rt.counters.terrainChunksSkipped.add(1);
-                    return;
-                }
+            }
+            auto const action = classifyShadowChunk(mask, dist2, settings->config.terrain.shadowChunkDistance);
+            if (action == ShadowChunkAction::Skip) {
+                rt.counters.terrainChunksSkipped.add(1);
+                return;
+            }
+            if (action == ShadowChunkAction::StripShadowBits) {
+                rt.counters.terrainShadowStripped.add(1);
+                ScopedMaskRestore restore(shared + 0x3f, mask, static_cast<std::uint8_t>(mask & ~kShadowCameraBits));
+                reinterpret_cast<QueueChunkFn>(gOriginal)(camera, collection, rci, farDistance2, currentTime,
+                                                          baseVariation, fadeVariation);
+                return;
             }
         }
     }
