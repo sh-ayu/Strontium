@@ -1106,6 +1106,34 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(decideTerrainSubChunk(64, 70.0, 200.0f * 200.0f, 64, 128) == TerrainCullReason::Distance);
     CHECK(decideTerrainSubChunk(64, 70.0, 100.0f * 100.0f, 64, 128) == TerrainCullReason::Keep);
     CHECK(decideTerrainSubChunk(-48, std::numeric_limits<double>::quiet_NaN(), -1.0f, 64, 128) == TerrainCullReason::Keep);
+
+    // CameraFrustum: 5-plane culling (behind + left/right/top/bottom) with conservative margin
+    auto const frustum = CameraFrustum::build({0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 70.0, 16.0 / 9.0);
+    CHECK(frustum.planeCount == 5);
+    CHECK(!isBoxOutsideFrustum(eye, frustum, {{-1, 63, 10}, {1, 65, 12}}));     // center front
+    CHECK(isBoxOutsideFrustum(eye, frustum, {{-1, 63, -4}, {1, 65, -1}}));      // behind
+    CHECK(isBoxOutsideFrustum(eye, frustum, {{40, 63, 10}, {42, 65, 12}}));     // far right off-screen
+    CHECK(isBoxOutsideFrustum(eye, frustum, {{-42, 63, 10}, {-40, 65, 12}}));   // far left off-screen
+    CHECK(isBoxOutsideFrustum(eye, frustum, {{-1, 90, 10}, {1, 92, 12}}));      // far above off-screen
+    CHECK(isBoxOutsideFrustum(eye, frustum, {{-1, 35, 10}, {1, 37, 12}}));      // far below off-screen
+    CHECK(!isBoxOutsideFrustum(eye, frustum, {{10, 63, 10}, {12, 65, 12}}));    // within horizontal FOV
+    // Radians and degrees produce equivalent culling
+    auto const frustumRad = CameraFrustum::build({0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 70.0 * 3.14159265358979323846 / 180.0, 16.0 / 9.0);
+    CHECK(frustumRad.planeCount == 5);
+    CHECK(isBoxOutsideFrustum(eye, frustumRad, {{40, 63, 10}, {42, 65, 12}}));
+    CHECK(!isBoxOutsideFrustum(eye, frustumRad, {{10, 63, 10}, {12, 65, 12}}));
+    // Flipped right/up sign still produces the same symmetric frustum
+    auto const frustumFlip = CameraFrustum::build({0, 0, 1}, {-1, 0, 0}, {0, -1, 0}, 70.0, 16.0 / 9.0);
+    CHECK(frustumFlip.planeCount == 5);
+    CHECK(isBoxOutsideFrustum(eye, frustumFlip, {{40, 63, 10}, {42, 65, 12}}));
+    CHECK(isBoxOutsideFrustum(eye, frustumFlip, {{-42, 63, 10}, {-40, 65, 12}}));
+    // Non-orthogonal or extreme FOV falls back to behind-camera plane only
+    auto const fallback = CameraFrustum::build({0, 0, 1}, {0, 0, 1}, {0, 1, 0}, 70.0, 16.0 / 9.0);
+    CHECK(fallback.planeCount == 1);
+    CHECK(!isBoxOutsideFrustum(eye, fallback, {{40, 63, 10}, {42, 65, 12}}));
+    CHECK(isBoxOutsideFrustum(eye, fallback, {{-1, 63, -4}, {1, 65, -1}}));
+    auto const wideFallback = CameraFrustum::build({0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 170.0, 16.0 / 9.0);
+    CHECK(wideFallback.planeCount == 1);
 }
 
 } // namespace

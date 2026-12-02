@@ -74,12 +74,12 @@
               {
                 "key": "entityCulling.cullBehindCamera",
                 "label": {
-                  "en_US": "Skip entities behind the camera",
-                  "ja_JP": "カメラの背後にいるエンティティを即座に省く"
+                  "en_US": "Skip off-screen entities & block entities (frustum)",
+                  "ja_JP": "画面外のエンティティ・ブロックエンティティを即座に省く"
                 },
                 "description": {
-                  "en_US": "Visually lossless; avoids ray tests and animation work for off-screen entities",
-                  "ja_JP": "見た目は変わりません。背後のMobに対する判定とアニメーション処理を省きます"
+                  "en_US": "Visually lossless; skips entities behind or outside the camera FOV before ray tests and animation work",
+                  "ja_JP": "見た目は変わりません。カメラの背後や視野外のMob・チェスト等の判定とアニメーション処理を省きます"
                 }
               },
               {

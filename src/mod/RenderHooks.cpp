@@ -84,6 +84,26 @@ struct OcclusionState {
     std::atomic<bool> resetRequested{false};
 } gOcclusion;
 
+// Game thread only. Updated from mWorldSpaceCamera in RenderQueueHook / WorldPassHook.
+CameraFrustum gFrustum{};
+Vec3d gFrustumEye{};
+std::uint64_t gFrustumFrame = 0;
+
+CameraFrustum buildCameraFrustum(LevelRendererCamera const& camera, Vec3d const& eye) {
+    auto const& cam = camera.mWorldSpaceCamera.get();
+    auto const& f = cam.mForward.get();
+    auto const& r = cam.mRight.get();
+    auto const& u = cam.mUp.get();
+    auto const& p = cam.mPosition.get();
+    double const dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
+    bool const posAligned = std::isfinite(dx) && std::isfinite(dy) && std::isfinite(dz)
+                            && (dx * dx + dy * dy + dz * dz) <= 4.0;
+    if (posAligned) {
+        return CameraFrustum::build({f.x, f.y, f.z}, {r.x, r.y, r.z}, {u.x, u.y, u.z}, cam.mFov, cam.mAspectRatio);
+    }
+    return CameraFrustum::behindOnly({f.x, f.y, f.z});
+}
+
 Settings const* activeSettings() {
     auto& rt = runtime();
     if (rt.bypass.load(std::memory_order_relaxed)) return nullptr;
@@ -164,7 +184,7 @@ enum class ActorDecision { Draw, Distance, BehindCamera, Occluded };
 // `allowOcclusionFn` is invoked lazily right before ray tests so distance/behind-camera culls
 // never pay for extra checks (such as Vibrant Visuals darkness lookups).
 template <class AllowOcclusionFn>
-ActorDecision decideActor(Vec3d const& eye, std::optional<Vec3d> const& forward, Actor& actor, Settings const& settings,
+ActorDecision decideActor(Vec3d const& eye, CameraFrustum const* frustum, Actor& actor, Settings const& settings,
                           AllowOcclusionFn&& allowOcclusionFn) {
     if (isLocalOrMounted(actor)) return ActorDecision::Draw;
     auto const& config = settings.config.entityCulling;
@@ -194,8 +214,8 @@ ActorDecision decideActor(Vec3d const& eye, std::optional<Vec3d> const& forward,
     double const m = occlusion.actorMargin;
     Box const expanded{{box.min.x - m, box.min.y - m, box.min.z - m}, {box.max.x + m, box.max.y + m, box.max.z + m}};
 
-    // Fast dot-product check: completely behind the camera plane -> off-screen without ray tests.
-    if (config.cullBehindCamera && forward && isBoxBehindCamera(eye, *forward, expanded)) {
+    // Fast frustum check: completely behind or outside the camera FOV -> off-screen without ray tests.
+    if (config.cullBehindCamera && frustum && isBoxOutsideFrustum(eye, *frustum, expanded)) {
         return ActorDecision::BehindCamera;
     }
 
@@ -228,7 +248,7 @@ bool shouldSkipActor(BaseActorRenderContext const& context, Actor& actor) {
     } charge;
     auto const eye = cameraOf(context);
     if (!eye) return false;
-    switch (decideActor(*eye, std::nullopt, actor, *settings, [] { return true; })) {
+    switch (decideActor(*eye, nullptr, actor, *settings, [] { return true; })) {
     case ActorDecision::Distance: counters.actorsDistance.add(); return true;
     case ActorDecision::BehindCamera:
     case ActorDecision::Occluded: counters.actorsOccluded.add(); return true;
@@ -353,10 +373,17 @@ bool shouldSkipBlockActor(BaseActorRenderContext const& context, BlockSource con
         counters.blocksDistance.add();
         return true;
     }
+    auto const frame = runtime().frame.load(std::memory_order_relaxed);
+    if (settings->config.entityCulling.cullBehindCamera && gFrustum.planeCount > 0 && frame == gFrustumFrame) {
+        double const edx = eye->x - gFrustumEye.x, edy = eye->y - gFrustumEye.y, edz = eye->z - gFrustumEye.z;
+        if ((edx * edx + edy * edy + edz * edz) <= 1.0 && isBoxOutsideFrustum(*eye, gFrustum, box, 0.5)) {
+            counters.blocksOccluded.add();
+            return true;
+        }
+    }
     if (!config.occlusion) return false;
     auto const& occlusion = settings->config.occlusion;
     if (distSq > static_cast<double>(occlusion.maxDistance) * occlusion.maxDistance) return false;
-    auto const frame = runtime().frame.load(std::memory_order_relaxed);
     if (!occlusionUsable(region, *eye, frame)) return false;
     if (!occlusionVisible(gOcclusion.blocks, blockKey(worldPos), region, *eye, box, *settings, frame)) {
         counters.blocksOccluded.add();
@@ -570,13 +597,10 @@ LL_TYPE_INSTANCE_HOOK(
     auto& switched = gQueueSwitched;
     std::unordered_set<Actor const*> next;
     std::unordered_set<Actor const*> nextDark;
-    std::optional<Vec3d> forward;
-    {
-        auto const& f = mWorldSpaceCamera.get().mForward.get();
-        if (std::isfinite(f.x) && std::isfinite(f.y) && std::isfinite(f.z)) {
-            forward = Vec3d{f.x, f.y, f.z};
-        }
-    }
+    CameraFrustum const frustum = buildCameraFrustum(*this, *eye);
+    gFrustum = frustum;
+    gFrustumEye = *eye;
+    gFrustumFrame = runtime().frame.load(std::memory_order_relaxed);
     int const entityCap = settings->config.entityCulling.maxVisibleEntities;
     struct CapTarget {
         Actor* actor;
@@ -618,7 +642,7 @@ LL_TYPE_INSTANCE_HOOK(
         };
         ActorDecision decision = ActorDecision::Draw;
         try {
-            decision = decideActor(*eye, forward, *target, *settings, [&] {
+            decision = decideActor(*eye, frustum.planeCount > 0 ? &frustum : nullptr, *target, *settings, [&] {
                 return !vibrant || (checkDark && isDark());
             });
         } catch (...) {
@@ -705,7 +729,15 @@ LL_TYPE_INSTANCE_HOOK(
         BaseActorRenderContext const* previous;
         ~Restore() { tWorldContext = previous; }
     } restore{previous};
-    if (auto const eye = cameraOf(context)) gCamera.publish(*eye, runtime().frame.load(std::memory_order_relaxed));
+    if (auto const eye = cameraOf(context)) {
+        auto const frame = runtime().frame.load(std::memory_order_relaxed);
+        gCamera.publish(*eye, frame);
+        if (onGameThread()) {
+            gFrustum = buildCameraFrustum(*this, *eye);
+            gFrustumEye = *eye;
+            gFrustumFrame = frame;
+        }
+    }
     auto const started = Clock::now();
     origin(context, renderObj, client);
     runtime().counters.worldPassNs.add(nanosSince(started));
@@ -785,6 +817,8 @@ bool uninstallRenderHooks() {
     ok = RenderQueueHook::unhook() && ok;
     ok = WorldPassHook::unhook() && ok;
     gCamera.invalidate();
+    gFrustum = {};
+    gFrustumFrame = 0;
     return ok;
 }
 

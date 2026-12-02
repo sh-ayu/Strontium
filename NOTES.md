@@ -344,3 +344,19 @@
   - Low: 両設定 `0` 時のパススルー維持は実行中競合回避の意図的設計としてそのまま。
 - 検証: `strontium_tests` 178 チェック、失敗 0（`partitionClosestCap`, `decideTerrainSubChunk`, 旧 `config.json` 互換テスト含む）。`Strontium.dll` リリースビルド成功（警告なし）。
 - 配置: ゲーム停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-124945`）。SHA-256 一致: `Strontium.dll` `25564B5340491C1AE6F650C712FDFAD5EFE0748C3AC338C4548CB3DBFFBA520E`、`modmenu.json` `B58D07E892D1C9570AE69DA8B66CB9A167D2F5A722A777C876BEA3C3BFC87AAD`。既存 `config.json` は保持。実機確認は未実施。
+
+### 2026-12-02 地形制限の実機計測結果と 5 平面視錐台（Frustum）カリング
+
+- 実機結果（`1869f8d`、`maxVisibleEntities: 48`、`terrain.maxVerticalDelta: 48`、`terrain.maxDistance: 96`）:
+  - `.stro stats`: 200 FPS（5.00 ms）。地形キュー 1,292.5 チャンク中 1,177.5 スキップ（垂直 747.2 + 距離 430.3、約 91%）。エンティティ 58.0 中 26.9 スキップ（遮蔽 25.9 + 背後 1.0）。
+  - `.stro bench 30`: OFF 141.8 FPS (1% low 20.3, 7.05 ms) / ON 192.8 FPS (1% low 104.9, 5.19 ms)、**+36.0%**。ラウンド別 `+110.9 / +20.5 / +28.2 / +35.7 / +22.6 / +27.5`（外れ値除き中央値約 +27.8%）。
+- 実装（SDK 正式メンバー `mce::Camera` のみ、画質劣化ゼロ・既定オン `entityCulling.cullBehindCamera` を拡張）:
+  - `src/core/Culling.hpp`: `CameraFrustum::build()`（背後＋左右上下の 5 平面、FOV に +0.14 rad ≒ +8° の安全マージン＋基底直交性・範囲検証、条件外は背後 1 平面へフォールバック）と `isBoxOutsideFrustum()` を追加。
+  - `src/mod/RenderHooks.cpp`: `RenderQueueHook` および `WorldPassHook` で `mWorldSpaceCamera` から視錐台を構築（`mPosition` と `eye` の整合ガード付き）。エンティティ（`decideActor`）に加え、ブロックエンティティ（`shouldSkipBlockActor`）にも同一フレーム・同一 `eye` 照合付きで画面外即スキップを適用。
+- GPT-6 Luna 初見レビュー反映:
+  - High なし。
+  - Medium: `BlockActorDrawHook` で古い視錐台を使わないよう、`WorldPassHook` でも `gFrustum` / `gFrustumEye` / `gFrustumFrame` を更新し、同一フレームかつ `eye` 差 1 ブロック以内で照合するよう修正。
+  - Low: `CameraFrustum::build()` の基底直交性許容誤差を `0.1` → `0.02` へ厳格化。
+- 検証: `strontium_tests` 196 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし、SHA-256 `214692B07A5F95EC723CA56218F9BA43142333138DB202D3632C2D7B9D63C9EC`）。
+- 配置: `Minecraft.Windows.exe`（PID 30180）起動中のため未配置。実機確認は未実施。
+- 補足: `ModMenuBE.dll`（v0.2.1）は内部に `en_US` / `zh_TW` のみ保持しており `ja_JP` 非対応のため、`Strontium/modmenu.json` に `ja_JP` があっても ModMenuBE 側では `en_US` にフォールバックすることを確認。
