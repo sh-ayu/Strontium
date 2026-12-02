@@ -416,3 +416,9 @@
 - `manifest.json` / `xmake.lua` / `lip.toml`: バージョンを `1.0.0` に統一、`after_build` で `LICENSE` も `bin/Strontium` に同梱するよう整備。初期設定（`Config.hpp`）は画質維持系のみ既定オン・見た目変更系はすべて既定オフの安全構成を確認。
 - 検証: `strontium_tests` 226 チェック、失敗 0。`Strontium` v1.0.0 ビルド成功（`Strontium.dll` SHA-256 `E500C368BEFC89D1108803863015C7F1C696668DC80C3650B34CCA364D08598A`、`modmenu.json` SHA-256 `6A33A1D936221F2C1A97D9D9917CF9B5B5AC5A08FA16E13BAFA3D1A78AF3AB4D`）。
 - 残課題（公開実行前の確認）: `assets/icon.png` の用意要否、GitHub リポジトリ（`github.com/sh-ayu/Strontium`）作成・`v1.0.0` タグ・Release ZIP 公開の実行確認。
+- 2026-12-02 公開完了:
+  - アイコン: 16×16 点対称ドット絵稲妻（深紅全面＋白）を採用し `assets/icon.png` に保存（`0aa9739`、`BE78BC47FCAAA403...`）。
+  - リポジトリ: `https://github.com/sh-ayu/Strontium`（public、`main`・`v1.0.0` プッシュ済み）。
+  - GitHub Release: `https://github.com/sh-ayu/Strontium/releases/tag/v1.0.0`（`Strontium-client-windows-x64.zip` 添付）。
+  - 公開後検証: 公開 URL から ZIP をダウンロードし SHA-256 一致（`89FDE42FAB8825A1D8308EEDE68539005D499335D62E562EA9A39B02D855100F`）および 5 ファイル（`Strontium.dll`, `manifest.json`, `modmenu.json`, `icon.png`, `LICENSE`、PDB なし）を確認。`lip.toml` の `logo` URL も HTTP 200 確認済み。LeviMC カタログ重複なし（Discover 待ち）。
+  - ローカルインスタンス（`マイ1.26.60.05インスタンス`）へ `icon.png`, `modmenu.json`, `manifest.json`, `LICENSE` を同期済み。
