@@ -1164,6 +1164,20 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(projFrustum.failReason == 0);
     CHECK(isBoxOutsideFrustum(eye, projFrustum, {{40, 63, 10}, {42, 65, 12}}));
     CHECK(!isBoxOutsideFrustum(eye, projFrustum, {{10, 63, 10}, {12, 65, 12}}));
+
+    // adaptiveBoxSpacing: full precision close up, fewer rays for distant hidden boxes
+    CHECK(adaptiveBoxSpacing(10.0 * 10.0) == 0.9);
+    CHECK(adaptiveBoxSpacing(30.0 * 30.0) == 1.4);
+    CHECK(adaptiveBoxSpacing(60.0 * 60.0) == 2.2);
+    CHECK(adaptiveBoxSpacing(std::numeric_limits<double>::quiet_NaN()) == 0.9);
+    Box const farBox{{-1.3, 62.0, 60.0}, {1.3, 65.8, 62.6}};
+    auto const wall = [](int, int, int z) { return z == 30; };
+    int bFine = 100000, bCoarse = 100000;
+    CHECK(testBox(eye, farBox, wall, bFine, 0.9) == Visibility::Hidden);
+    CHECK(testBox(eye, farBox, wall, bCoarse, adaptiveBoxSpacing(60.0 * 60.0)) == Visibility::Hidden);
+    int const usedFine = 100000 - bFine;
+    int const usedCoarse = 100000 - bCoarse;
+    CHECK(usedCoarse * 2 <= usedFine);
 }
 
 } // namespace

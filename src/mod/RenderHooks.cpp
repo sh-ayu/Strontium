@@ -200,7 +200,7 @@ bool occlusionUsable(BlockSource const& region, Vec3d const& eye, std::uint64_t 
 
 template <class Key>
 bool occlusionVisible(OcclusionCache<Key>& cache, Key key, BlockSource const& region, Vec3d const& eye,
-                      Box const& box, Settings const& settings, std::uint64_t frame) {
+                      Box const& box, double distSq, Settings const& settings, std::uint64_t frame) {
     auto& counters = runtime().counters;
     return cache.visible(key, frame, settings.config.occlusion.visibleRecheckFrames, [&] {
         int const before = gOcclusion.budget;
@@ -208,7 +208,8 @@ bool occlusionVisible(OcclusionCache<Key>& cache, Key key, BlockSource const& re
             eye,
             box,
             [&](int x, int y, int z) { return isOccluder(region, x, y, z); },
-            gOcclusion.budget
+            gOcclusion.budget,
+            adaptiveBoxSpacing(distSq)
         );
         counters.rayLookups.add(static_cast<std::uint64_t>(before - gOcclusion.budget));
         if (result == Visibility::Unknown) counters.budgetExhausted.add();
@@ -275,7 +276,7 @@ ActorDecision decideActor(Vec3d const& eye, CameraFrustum const* frustum, Actor&
     auto const& region = actor.getDimensionBlockSourceConst();
     auto const frame = runtime().frame.load(std::memory_order_relaxed);
     if (!occlusionUsable(region, eye, frame)) return ActorDecision::Draw;
-    if (!occlusionVisible(gOcclusion.actors, static_cast<Actor const*>(&actor), region, eye, expanded, settings, frame)) {
+    if (!occlusionVisible(gOcclusion.actors, static_cast<Actor const*>(&actor), region, eye, expanded, distSq, settings, frame)) {
         return ActorDecision::Occluded;
     }
     return ActorDecision::Draw;
@@ -433,7 +434,7 @@ bool shouldSkipBlockActor(BaseActorRenderContext const& context, BlockSource con
     auto const& occlusion = settings->config.occlusion;
     if (distSq > static_cast<double>(occlusion.maxDistance) * occlusion.maxDistance) return false;
     if (!occlusionUsable(region, *eye, frame)) return false;
-    if (!occlusionVisible(gOcclusion.blocks, blockKey(worldPos), region, *eye, box, *settings, frame)) {
+    if (!occlusionVisible(gOcclusion.blocks, blockKey(worldPos), region, *eye, box, distSq, *settings, frame)) {
         counters.blocksOccluded.add();
         return true;
     }

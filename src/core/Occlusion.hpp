@@ -389,12 +389,21 @@ enum class Visibility { Visible, Hidden, Unknown };
 // Upper bound on sample points per box; bigger boxes are reported visible without testing.
 inline constexpr int kMaxBoxSamples = 128;
 
-// A box is hidden only when the rays to every sample point are blocked. The points cover the box
-// faces that face the eye in a grid finer than one block: the view through a one-block gap
-// widens with distance, so it cannot fall between two points on a face behind the gap. Any clear
-// ray, running out of budget, or a box too large to sample keeps it visible.
+// Distance-adaptive grid spacing for box occlusion sampling: keeps full 0.9-block precision up
+// close and coarsens slightly at mid/far distances (corners and midpoints are still sampled) so
+// distant hidden mobs do not exhaust the per-frame lookup budget.
+inline double adaptiveBoxSpacing(double distSq) noexcept {
+    if (!std::isfinite(distSq) || distSq < 24.0 * 24.0) return 0.9;
+    if (distSq < 48.0 * 48.0) return 1.4;
+    return 2.2;
+}
+
+// A box is hidden only when the rays to every sample point are blocked. At the default 0.9-block
+// spacing the grid is finer than one block; larger spacing trades sub-block gap sensitivity at
+// long range for fewer ray lookups. Any clear ray, running out of budget, or a box too large to
+// sample keeps it visible.
 template <class IsOccluder>
-Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, int& budget) {
+Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, int& budget, double spacing = 0.9) {
     if (eye.x >= box.min.x && eye.x <= box.max.x && eye.y >= box.min.y && eye.y <= box.max.y &&
         eye.z >= box.min.z && eye.z <= box.max.z) {
         return Visibility::Visible;
@@ -408,7 +417,7 @@ Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, in
     }
 
     constexpr double inset = 0.05;
-    constexpr double spacing = 0.9;
+    if (!std::isfinite(spacing) || spacing < 0.25) spacing = 0.9;
     double const lo[3] = {box.min.x + inset, box.min.y + inset, box.min.z + inset};
     double const hi[3] = {box.max.x - inset, box.max.y - inset, box.max.z - inset};
     double const span[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};

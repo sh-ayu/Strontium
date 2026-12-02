@@ -396,3 +396,11 @@
 - 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-191941`）。SHA-256 一致: `Strontium.dll` `D5C0897CB91A5E5CBC4E328190D3495372BC298636A10062DC122D4631481942`。既存 `config.json` は保持。実機確認は未実施。
 - 2026-12-02 実機確認（`dd94775`、`maxBelowDepth: 48`、`foliageDistance: 96`、`maxDistance: 0`、15 チャンク）: `off-screen (5p)` 有効化を確認。地形 1,021 チャンク中、地下 510 + 草花レイヤー 849 をスキップ。`.stro bench 30`: OFF 146.5 FPS / ON 157.1 FPS（**+7.3%**、全 6 ラウンドプラス）。高所から見下ろすと Y=62 付近の谷底が `maxBelowDepth` で切れる事象を確認。
 - 改善: `decideTerrainSubChunk()` の `maxBelowDepth` 基準高度を `min(eyeY, 64.0)` で頭打ちにし、山の上や空中から見下ろしても谷底・海面（Y=62 付近）が欠けないよう修正。テスト 219 チェック、失敗 0。配置完了（バックアップ `mod-backups\Strontium-20261202-193211`）、SHA-256 一致: `Strontium.dll` `0726AF4E3C5A4A6FAFF60FF48FF4DB5F365E5319B739301BFF6317D2771464DE`、`modmenu.json` `E6F7482A787EF9A53C39AFF5A0C771EBD2EC5A2173C868AEF7D903E44074AF35`。実機確認は未実施。
+
+### 2026-12-02 遮蔽レイの距離別アダプティブ `spacing`（予算切れ解消）
+
+- 原因分析: 19:25 の平地ログで `budget hit 7227x`（151 FPS で毎フレーム約 48 体が予算 30,000 を使い切って強制描画）が発生。遠方 64〜96 ブロック先の地下 Mob 1 体あたり `spacing = 0.9` で 50〜64 本のレイ（約 3,000 ステップ）を消費していた。
+- 実装: [Occlusion.hpp](src/core/Occlusion.hpp) に `adaptiveBoxSpacing(distSq)`（< 24: `0.9`、24〜48: `1.4`、48〜: `2.2`）と `testBox(..., double spacing = 0.9)` を追加し、[RenderHooks.cpp](src/mod/RenderHooks.cpp) の `occlusionVisible()` から渡すよう変更（既存 4 引数 `testBox` の完全互換維持）。
+- GPT-6 Luna 初見レビュー反映: High なし。Medium 指摘（48 ブロック以遠 `2.8` だと 1 ブロック隙間からの抜けリスク・コメント不整合）に対し `2.8 → 2.2`（中距離 `1.6 → 1.4`）へ調整しコメントを仕様と一致させて再テスト・再ビルド済み。
+- 検証: `strontium_tests` 226 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
+- 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-194844`）。SHA-256 一致: `Strontium.dll` `E500C368BEFC89D1108803863015C7F1C696668DC80C3650B34CCA364D08598A`。既存 `config.json` は保持。実機確認は未実施。
