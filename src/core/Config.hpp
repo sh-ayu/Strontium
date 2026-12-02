@@ -57,14 +57,6 @@ struct SystemConfig {
     bool disablePowerThrottling = true;
 };
 
-struct TerrainConfig {
-    // Vibrant Visuals: skips queuing shadow-only terrain sub-chunks (outside the player camera's
-    // view) beyond shadowChunkDistance blocks. Off by default because distant off-screen terrain
-    // may cast fewer long shadows at low sun angles.
-    bool limitShadowChunks = false;
-    int shadowChunkDistance = 64;
-};
-
 struct ConfigData {
     int version = 1;
     bool enabled = true;
@@ -74,7 +66,6 @@ struct ConfigData {
     ParticleCullingConfig particleCulling;
     OcclusionConfig occlusion;
     SystemConfig system;
-    TerrainConfig terrain;
 };
 
 // Clamps every field to a supported range.

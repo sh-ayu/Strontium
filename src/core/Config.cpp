@@ -26,7 +26,6 @@ void sanitize(ConfigData& config) {
     config.occlusion.blockLookupBudget = std::clamp(config.occlusion.blockLookupBudget, 1000, 500000);
     if (!std::isfinite(config.occlusion.actorMargin)) config.occlusion.actorMargin = 1.0;
     config.occlusion.actorMargin = std::clamp(config.occlusion.actorMargin, 0.0, 8.0);
-    config.terrain.shadowChunkDistance = std::clamp(config.terrain.shadowChunkDistance, 16, 512);
 }
 
 } // namespace sr

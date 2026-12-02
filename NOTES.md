@@ -306,3 +306,18 @@
 - GPT-6.2-sol 初見レビュー反映: High なし。Medium（`E9` 連結許可を廃止し先頭完全一致のみ許可）と Low（確認済み影ビット `0x02`/`0x04` 以外の未知ビットは通す）を反映。
 - 検証: `strontium_tests` 169 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
 - 配置: `マイ1.26.60.05インスタンス` へ配置（バックアップ `mod-backups\Strontium-20261202-1018` 系）。SHA-256 一致確認済み。既存 `config.json` は未変更。実機効果・見た目は未確認。
+
+### 2026-12-02 VV 影距離制限（視界内チャンクの影ビット解除）＋ `.stro stats` 自動ログ出力（コミット `1259eef`）
+
+- 実装: `classifyShadowChunk`（`Keep` / `StripShadowBits` / `Skip`）で、距離超過の視界内チャンクから `mVisibleCameraSet`（`shared+0x3f`）の影ビット `0x06` をゲームスレッド上で一時解除・RAII 復元。`.stro stats` は毎回 `latest.log` へ自動記録。
+- GPT-6 Luna 初見レビュー: High なし。Low 2 件（負距離ガード・未使用 `mLogStats` 削除）を反映。
+- テスト: 173 チェック、失敗 0。ビルド成功（警告なし）。
+- 配置: `マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-113411`）。SHA-256 一致: `Strontium.dll` `7D54C3056E1040FFF774686DA871A5F705EDDC3F136C6ABC31BBE2263FC6BCEC`、`modmenu.json` `9272CC67329A24BA83325BC44A907D2E93230C22990007DB16224EE2EBF6B992`。既存 `config.json` は保持（前回オンにした `limitShadowChunks: true` そのまま）。実機効果・影の見た目は未確認。
+
+### 2026-12-02 VV 影距離制限の実機検証結果と撤去
+
+- 実機結果（VV オン地上、コミット `1259eef`）:
+  - 3,022.8 チャンク中、影ビット解除 166.4、影専用スキップ 29.6（合計約 6.5%）。バニラ VV はもともと遠方チャンクの大半に影ビットを付けていない。
+  - `.stro bench 30`: OFF 94.5 FPS (10.58 ms) / ON 94.7 FPS (10.56 ms)、+0.2%（誤差の範囲）。64 ブロックに影の境界が見える割に FPS 効果が出なかった。
+- 対応: `terrain.limitShadowChunks`（`TerrainQueue.hpp` / `TerrainQueueHook.cpp`）を撤去。`.stro stats` の常時自動ログ出力は維持。
+- 検証: `strontium_tests` 150 チェック、失敗 0。`Strontium.dll` ビルド成功（警告なし）。ゲーム起動中のため未配置。

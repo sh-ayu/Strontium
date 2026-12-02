@@ -17,9 +17,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ParticleCullingConfig, enabled, 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OcclusionConfig, maxDistance, visibleRecheckFrames,
                                                 blockLookupBudget, actorMargin)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SystemConfig, disablePowerThrottling)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TerrainConfig, limitShadowChunks, shadowChunkDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ConfigData, version, enabled, showMessages, entityCulling,
-                                                blockEntityCulling, particleCulling, occlusion, system, terrain)
+                                                blockEntityCulling, particleCulling, occlusion, system)
 
 namespace {
 using Json = nlohmann::json;

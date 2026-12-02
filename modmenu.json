@@ -222,32 +222,6 @@
           },
           {
             "title": {
-              "en_US": "Terrain",
-              "ja_JP": "地形"
-            },
-            "options": [
-              {
-                "key": "terrain.limitShadowChunks",
-                "label": {
-                  "en_US": "Vibrant Visuals: limit terrain shadow distance",
-                  "ja_JP": "Vibrant Visuals: 地形の影の描画距離を制限"
-                },
-                "description": {
-                  "en_US": "Keeps terrain visible while dropping shadow passes on distant chunks; reduces render-thread and GPU load",
-                  "ja_JP": "地形の表示は維持しつつ遠方チャンクの影描画を省き、描画スレッドとGPU負荷を下げます"
-                }
-              },
-              {
-                "key": "terrain.shadowChunkDistance",
-                "label": {
-                  "en_US": "Terrain shadow distance (blocks)",
-                  "ja_JP": "地形の影を描く距離（ブロック）"
-                }
-              }
-            ]
-          },
-          {
-            "title": {
               "en_US": "System",
               "ja_JP": "システム"
             },

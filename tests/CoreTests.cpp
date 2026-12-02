@@ -5,7 +5,6 @@
 #include "core/ConfigJson.hpp"
 #include "core/Culling.hpp"
 #include "core/Occlusion.hpp"
-#include "core/TerrainQueue.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -1049,43 +1048,6 @@ void runOcclusionBenchmark() {
     );
 }
 
-void testTerrainQueue() {
-    using namespace sr;
-    // Player-only chunks (no shadow bits) are always kept.
-    CHECK(classifyShadowChunk(0x01, 1e8f, 64) == ShadowChunkAction::Keep);
-    // Player-visible chunks with shadow bits: kept within distance, shadow bits stripped beyond.
-    CHECK(classifyShadowChunk(0x03, 64.0f * 64.0f, 64) == ShadowChunkAction::Keep);
-    CHECK(classifyShadowChunk(0x03, 64.0f * 64.0f + 1.0f, 64) == ShadowChunkAction::StripShadowBits);
-    CHECK(classifyShadowChunk(0x05, 100.0f * 100.0f, 64) == ShadowChunkAction::StripShadowBits);
-    CHECK(classifyShadowChunk(0x07, 100.0f * 100.0f, 16) == ShadowChunkAction::StripShadowBits);
-    // Unmarked mask (0) or unknown camera bits are never altered or skipped.
-    CHECK(classifyShadowChunk(0x00, 1e8f, 64) == ShadowChunkAction::Keep);
-    CHECK(classifyShadowChunk(0x08, 1e8f, 64) == ShadowChunkAction::Keep);
-    CHECK(classifyShadowChunk(0x0A, 1e8f, 64) == ShadowChunkAction::Keep);
-    CHECK(classifyShadowChunk(0x0F, 1e8f, 64) == ShadowChunkAction::Keep);
-    // Shadow-only chunks (bit 0 clear, bits 1..2 set) are skipped strictly beyond maxDistance.
-    CHECK(classifyShadowChunk(0x02, 64.0f * 64.0f, 64) == ShadowChunkAction::Keep);
-    CHECK(classifyShadowChunk(0x02, 64.0f * 64.0f + 1.0f, 64) == ShadowChunkAction::Skip);
-    CHECK(classifyShadowChunk(0x04, 100.0f * 100.0f, 64) == ShadowChunkAction::Skip);
-    CHECK(classifyShadowChunk(0x06, 100.0f * 100.0f, 64) == ShadowChunkAction::Skip);
-    // Non-positive limit or non-finite distance keeps everything.
-    CHECK(classifyShadowChunk(0x02, 1e8f, 0) == ShadowChunkAction::Keep);
-    CHECK(classifyShadowChunk(0x03, 1e8f, 0) == ShadowChunkAction::Keep);
-    CHECK(classifyShadowChunk(0x02, std::numeric_limits<float>::quiet_NaN(), 64) == ShadowChunkAction::Keep);
-    CHECK(classifyShadowChunk(0x03, std::numeric_limits<float>::infinity(), 64) == ShadowChunkAction::Keep);
-
-    // Old configs (without terrain, or with legacy fastChunkQueue key) load cleanly with defaults.
-    auto const oldCfg = parseConfig(R"({"version":1,"enabled":true,"terrain":{"fastChunkQueue":true}})");
-    CHECK(!oldCfg.terrain.limitShadowChunks);
-    CHECK(oldCfg.terrain.shadowChunkDistance == 64);
-    auto const clampedCfg = parseConfig(R"({"version":1,"terrain":{"limitShadowChunks":true,"shadowChunkDistance":4}})");
-    CHECK(clampedCfg.terrain.limitShadowChunks);
-    CHECK(clampedCfg.terrain.shadowChunkDistance == 16);
-    auto const filled = addMissingKeys(R"({"version":1,"enabled":true})");
-    CHECK(filled.find("\"limitShadowChunks\": false") != std::string::npos);
-    CHECK(filled.find("\"shadowChunkDistance\": 64") != std::string::npos);
-}
-
 } // namespace
 
 int main() {
@@ -1099,7 +1061,6 @@ int main() {
     testBench();
     testOcclusionEquivalence();
     runOcclusionBenchmark();
-    testTerrainQueue();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
