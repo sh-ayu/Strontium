@@ -358,5 +358,5 @@
   - Medium: `BlockActorDrawHook` で古い視錐台を使わないよう、`WorldPassHook` でも `gFrustum` / `gFrustumEye` / `gFrustumFrame` を更新し、同一フレームかつ `eye` 差 1 ブロック以内で照合するよう修正。
   - Low: `CameraFrustum::build()` の基底直交性許容誤差を `0.1` → `0.02` へ厳格化。
 - 検証: `strontium_tests` 196 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし、SHA-256 `214692B07A5F95EC723CA56218F9BA43142333138DB202D3632C2D7B9D63C9EC`）。
-- 配置: `Minecraft.Windows.exe`（PID 30180）起動中のため未配置。実機確認は未実施。
+- 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-151447`）。SHA-256 一致: `Strontium.dll` `214692B07A5F95EC723CA56218F9BA43142333138DB202D3632C2D7B9D63C9EC`、`modmenu.json` `B4970E6FC5F029CFADD482CB678A6425FC721ADE8E407910C62683E0A73FAED7`。既存 `config.json` は保持。実機確認は未実施。
 - 補足: `ModMenuBE.dll`（v0.2.1）は内部に `en_US` / `zh_TW` のみ保持しており `ja_JP` 非対応のため、`Strontium/modmenu.json` に `ja_JP` があっても ModMenuBE 側では `en_US` にフォールバックすることを確認。
