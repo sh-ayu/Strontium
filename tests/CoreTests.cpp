@@ -1081,15 +1081,19 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(!oldCfg.visuals.disableNameTags);
     CHECK(!oldCfg.visuals.disableEntityEffects);
     CHECK(oldCfg.terrain.maxVerticalDelta == 0);
+    CHECK(oldCfg.terrain.maxBelowDepth == 0);
     CHECK(oldCfg.terrain.maxDistance == 0);
+    CHECK(oldCfg.terrain.foliageDistance == 0);
 
     // Clamping for entity cap and terrain limits
     auto const clamped = parseConfig(
-        R"({"version":1,"entityCulling":{"maxVisibleEntities":9999},"terrain":{"maxVerticalDelta":10,"maxDistance":10}})"
+        R"({"version":1,"entityCulling":{"maxVisibleEntities":9999},"terrain":{"maxVerticalDelta":10,"maxBelowDepth":4,"maxDistance":10,"foliageDistance":10}})"
     );
     CHECK(clamped.entityCulling.maxVisibleEntities == 512);
     CHECK(clamped.terrain.maxVerticalDelta == 32);
+    CHECK(clamped.terrain.maxBelowDepth == 16);
     CHECK(clamped.terrain.maxDistance == 48);
+    CHECK(clamped.terrain.foliageDistance == 32);
 
     // partitionClosestCap keeps the closest N candidates
     std::vector<DistanceCandidate> cands{{50.0, 0}, {10.0, 1}, {30.0, 2}, {20.0, 3}, {40.0, 4}};
@@ -1101,13 +1105,24 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(maxKept <= minDropped);
     CHECK(maxKept == 20.0);
 
-    // decideTerrainSubChunk: vertical & distance limits
-    CHECK(decideTerrainSubChunk(64, 70.0, 100.0f, 0, 0) == TerrainCullReason::Keep);
-    CHECK(decideTerrainSubChunk(64, 70.0, 100.0f, 64, 0) == TerrainCullReason::Keep);     // center 72, delta 2
-    CHECK(decideTerrainSubChunk(-48, 70.0, 100.0f, 64, 0) == TerrainCullReason::Vertical); // center -40, delta 110
-    CHECK(decideTerrainSubChunk(64, 70.0, 200.0f * 200.0f, 64, 128) == TerrainCullReason::Distance);
-    CHECK(decideTerrainSubChunk(64, 70.0, 100.0f * 100.0f, 64, 128) == TerrainCullReason::Keep);
-    CHECK(decideTerrainSubChunk(-48, std::numeric_limits<double>::quiet_NaN(), -1.0f, 64, 128) == TerrainCullReason::Keep);
+    // decideTerrainSubChunk: vertical, underground-only, & distance limits
+    CHECK(decideTerrainSubChunk(64, 70.0, 100.0f, 0, 0, 0) == TerrainCullReason::Keep);
+    CHECK(decideTerrainSubChunk(64, 70.0, 100.0f, 64, 0, 0) == TerrainCullReason::Keep);     // center 72, delta 2
+    CHECK(decideTerrainSubChunk(-48, 70.0, 100.0f, 64, 0, 0) == TerrainCullReason::Vertical); // center -40, delta 110
+    CHECK(decideTerrainSubChunk(64, 70.0, 200.0f * 200.0f, 64, 0, 128) == TerrainCullReason::Distance);
+    CHECK(decideTerrainSubChunk(64, 70.0, 100.0f * 100.0f, 64, 0, 128) == TerrainCullReason::Keep);
+    CHECK(decideTerrainSubChunk(-48, std::numeric_limits<double>::quiet_NaN(), -1.0f, 64, 32, 128) == TerrainCullReason::Keep);
+    // maxBelowDepth: skips deep underground sub-chunks while keeping tall terrain above
+    CHECK(decideTerrainSubChunk(160, 70.0, 100.0f, 0, 32, 0) == TerrainCullReason::Keep);     // high mountain kept
+    CHECK(decideTerrainSubChunk(32, 70.0, 100.0f, 0, 32, 0) == TerrainCullReason::Keep);      // top 48 >= 38 kept
+    CHECK(decideTerrainSubChunk(16, 70.0, 100.0f, 0, 32, 0) == TerrainCullReason::Vertical);  // top 32 < 38 skipped
+
+    // shouldCullFoliageLayer: only foliage layers beyond distance
+    CHECK(!shouldCullFoliageLayer(false, 200.0f * 200.0f, 64));
+    CHECK(!shouldCullFoliageLayer(true, 60.0f * 60.0f, 64));
+    CHECK(shouldCullFoliageLayer(true, 80.0f * 80.0f, 64));
+    CHECK(!shouldCullFoliageLayer(true, 80.0f * 80.0f, 0));
+    CHECK(!shouldCullFoliageLayer(true, std::numeric_limits<float>::quiet_NaN(), 64));
 
     // CameraFrustum: 5-plane culling (behind + left/right/top/bottom) with conservative margin
     auto const frustum = CameraFrustum::build({0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 70.0, 16.0 / 9.0);

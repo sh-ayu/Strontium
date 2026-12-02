@@ -275,6 +275,17 @@
                 }
               },
               {
+                "key": "terrain.maxBelowDepth",
+                "label": {
+                  "en_US": "Underground depth limit in blocks (0 = off, 16-256)",
+                  "ja_JP": "足元より下のサブチャンク描画上限（ブロック、0で無効）"
+                },
+                "description": {
+                  "en_US": "Skips only sub-chunks strictly deeper than N blocks below you, keeping tall mountains and sky intact",
+                  "ja_JP": "足元よりNブロックより深い地下だけ省きます（高い山や建築の上部は維持）"
+                }
+              },
+              {
                 "key": "terrain.maxDistance",
                 "label": {
                   "en_US": "Terrain draw distance cap in blocks (0 = off, 48-512)",
@@ -283,6 +294,17 @@
                 "description": {
                   "en_US": "Skips distant sub-chunks without unloading them; reduces both CPU and GPU load",
                   "ja_JP": "チャンク読み込みを維持したまま遠方の描画を省き、CPUとGPU負荷を下げます"
+                }
+              },
+              {
+                "key": "terrain.foliageDistance",
+                "label": {
+                  "en_US": "Foliage / grass layer distance in blocks (0 = off, 32-256)",
+                  "ja_JP": "遠方の草花・葉レイヤーの描画上限（ブロック、0で無効）"
+                },
+                "description": {
+                  "en_US": "Skips alpha-tested grass, flowers and leaves beyond N blocks while keeping opaque terrain and water intact",
+                  "ja_JP": "地面や水はそのまま残し、Nブロック以遠の草・花・葉レイヤーだけ省いて平地の負荷を下げます"
                 }
               }
             ]

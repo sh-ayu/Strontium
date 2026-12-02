@@ -356,7 +356,8 @@ void Mod::afterFrame() {
     // The batch skip and terrain culling hooks are installed (after their checks) only once enabled.
     if (auto const* settings = rt.settings.load(std::memory_order_acquire); settings && settings->active) {
         if (settings->config.entityCulling.skipHiddenPreparation) ensureBatchSkipHook();
-        if (settings->config.terrain.maxVerticalDelta > 0 || settings->config.terrain.maxDistance > 0) {
+        if (settings->config.terrain.maxVerticalDelta > 0 || settings->config.terrain.maxBelowDepth > 0
+            || settings->config.terrain.maxDistance > 0 || settings->config.terrain.foliageDistance > 0) {
             ensureTerrainQueueHook();
         }
     }
@@ -414,6 +415,7 @@ void Mod::afterFrame() {
         s.terrainChunksTotal = c.terrainChunksTotal.take();
         s.terrainSkippedVertical = c.terrainSkippedVertical.take();
         s.terrainSkippedDistance = c.terrainSkippedDistance.take();
+        s.terrainSkippedFoliage = c.terrainSkippedFoliage.take();
         s.updateNs = c.updateNs.take();
         s.worldPassNs = c.worldPassNs.take();
         s.queueBuildNs = c.queueBuildNs.take();
@@ -592,9 +594,9 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
-        fmt::format("Terrain queue/frame: {:.1f} chunks (skipped {:.1f} vertical + {:.1f} distance) | hook: {}",
+        fmt::format("Terrain queue/frame: {:.1f} chunks (skipped {:.1f} vertical + {:.1f} distance, {:.1f} foliage layers) | hook: {}",
                     s.terrainChunksTotal / f, s.terrainSkippedVertical / f, s.terrainSkippedDistance / f,
-                    terrainQueueHookStatus()),
+                    s.terrainSkippedFoliage / f, terrainQueueHookStatus()),
         fmt::format("Cost {:.3f} ms/frame ({:.0f} cell tests, {:.0f} world lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
                     s.checkNs / 1e6 / f, s.rayLookups / f, s.worldLookups / f, s.budgetExhausted, avgDrawUs),
         fmt::format("Frame {:.2f} ms = game update {:.2f} ms (world view {:.2f}, entity queue {:.2f}, rest {:.2f}) + {:.2f} ms outside update | queue carried over {:.1f}/frame",

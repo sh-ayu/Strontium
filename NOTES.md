@@ -372,3 +372,12 @@
 - GPT-6 Luna 初見レビュー反映: High なし。Medium（`WorldPassHook` の非ゲームスレッド呼び出しで共有視錐台を空で上書きしないよう `onGameThread()` でのみ `publish`）および Low（`modmenu.json` の `disableEntityEffects` に説明文追加）を反映。
 - 検証: `strontium_tests` 198 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
 - 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-182341`）。SHA-256 一致: `Strontium.dll` `69D4D85BFCDF0C82BD5B220171B53A327296FEF462F7EC99D6E63E6FC45FE3EE`、`modmenu.json` `16D1576D8731FA7DBC771A4C78EAC07625D361EDA9A5AB54B0F3E2EDD23CC899`。既存 `config.json` は保持。実機確認は未実施。
+
+### 2026-12-02 平地向け地形最適化（地下専用カット・遠方草花レイヤーカット）
+
+- 実装（すべて既定オフ `0`、旧 `config.json` 互換維持）:
+  1. `terrain.maxBelowDepth`（0 または 16〜256、既定 `0`）: [TerrainCull.hpp](src/core/TerrainCull.hpp) の `decideTerrainSubChunk()` でサブチャンク上端（`chunkPosY + 16.0`）が `eyeY - maxBelowDepth` より低いものだけスキップ。山や高層建築の上部を維持したまま真下の地下サブチャンクを削れる。
+  2. `terrain.foliageDistance`（0 または 32〜256、既定 `0`）: [TerrainQueueHook.cpp](src/mod/TerrainQueueHook.cpp) で `LevelRendererCamera::_addToRenderChunkQueue`（RVA `0x537dad0`、32 バイトプロローグ検証＋`mov rbx, [rsp+0xE8]` の第 6 引数 `rci` 検証付き）をフック。初回登録時に `TerrainLayers::Alpha()` / `AlphaSeasons()` / `AlphaSingleSide()` の ID をキャッシュし、不透明地形や水を残したまま指定距離以遠の草・花・葉レイヤーだけスキップ。
+- GPT-6 Luna 初見レビュー反映: High なし。Medium（`TerrainLayerLOD` の SDK 型明示使用へ更新・`enum class TerrainLayerLOD : uchar` を一次確認）と Low（`modmenu.json` の境界表現調整）を反映。
+- 検証: `strontium_tests` 210 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
+- 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-190453`）。SHA-256 一致: `Strontium.dll` `E9CE2D8A406AAE2ABD96D539DBB1D03FF61CBA4912A6590C10BF2E73BBD5B1A7`、`modmenu.json` `FE29A0E050F85052FE0D1A4F70A65FA372CCAADE926425DE10D2F5B07FB17557`。既存 `config.json` は保持。実機確認は未実施。

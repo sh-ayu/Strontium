@@ -30,8 +30,14 @@ void sanitize(ConfigData& config) {
     if (config.terrain.maxVerticalDelta != 0) {
         config.terrain.maxVerticalDelta = std::clamp(config.terrain.maxVerticalDelta, 32, 256);
     }
+    if (config.terrain.maxBelowDepth != 0) {
+        config.terrain.maxBelowDepth = std::clamp(config.terrain.maxBelowDepth, 16, 256);
+    }
     if (config.terrain.maxDistance != 0) {
         config.terrain.maxDistance = std::clamp(config.terrain.maxDistance, 48, 512);
+    }
+    if (config.terrain.foliageDistance != 0) {
+        config.terrain.foliageDistance = std::clamp(config.terrain.foliageDistance, 32, 256);
     }
 }
 

@@ -62,8 +62,13 @@ struct TerrainConfig {
     // Optional sub-chunk culling in LevelRendererCamera::queueChunk (0 = disabled by default).
     // maxVerticalDelta skips sub-chunks farther than N blocks above/below the camera (e.g. deep caves).
     int maxVerticalDelta = 0;
+    // maxBelowDepth skips sub-chunks whose top is more than N blocks below the camera (underground only).
+    int maxBelowDepth = 0;
     // maxDistance skips sub-chunks farther than N blocks from the camera without unloading chunks.
     int maxDistance = 0;
+    // foliageDistance skips distant alpha-tested foliage/decoration layers (grass, flowers, leaves)
+    // beyond N blocks while keeping opaque terrain and water intact.
+    int foliageDistance = 0;
 };
 
 struct OcclusionConfig {
