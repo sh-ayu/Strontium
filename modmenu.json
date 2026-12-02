@@ -21,21 +21,27 @@
           {
             "title": {
               "en_US": "General",
-              "ja_JP": "全般"
+              "ja_JP": "全般",
+              "zh_CN": "常规",
+              "zh_TW": "一般"
             },
             "options": [
               {
                 "key": "enabled",
                 "label": {
                   "en_US": "Enabled",
-                  "ja_JP": "有効"
+                  "ja_JP": "有効",
+                  "zh_CN": "启用",
+                  "zh_TW": "啟用"
                 }
               },
               {
                 "key": "showMessages",
                 "label": {
                   "en_US": "Show chat messages",
-                  "ja_JP": "チャットに通知を表示"
+                  "ja_JP": "チャットに通知を表示",
+                  "zh_CN": "在聊天栏显示通知",
+                  "zh_TW": "在聊天室顯示通知"
                 }
               }
             ]
@@ -43,103 +49,135 @@
           {
             "title": {
               "en_US": "Entities",
-              "ja_JP": "エンティティ"
+              "ja_JP": "エンティティ",
+              "zh_CN": "实体",
+              "zh_TW": "實體"
             },
             "options": [
               {
                 "key": "entityCulling.enabled",
                 "label": {
                   "en_US": "Entity culling",
-                  "ja_JP": "エンティティのカリング"
+                  "ja_JP": "エンティティのカリング",
+                  "zh_CN": "实体剔除",
+                  "zh_TW": "實體剔除"
                 }
               },
               {
                 "key": "entityCulling.occlusion",
                 "label": {
                   "en_US": "Skip entities hidden behind blocks",
-                  "ja_JP": "ブロックの裏に隠れたエンティティを描画しない"
+                  "ja_JP": "ブロックの裏に隠れたエンティティを描画しない",
+                  "zh_CN": "跳过被方块遮挡的实体",
+                  "zh_TW": "跳過被方塊遮擋的實體"
                 },
                 "description": {
                   "en_US": "Visually lossless",
-                  "ja_JP": "見た目は変わりません"
+                  "ja_JP": "見た目は変わりません",
+                  "zh_CN": "画质无损",
+                  "zh_TW": "畫質無損"
                 }
               },
               {
                 "key": "entityCulling.occludePlayers",
                 "label": {
                   "en_US": "Include players",
-                  "ja_JP": "プレイヤーも対象にする"
+                  "ja_JP": "プレイヤーも対象にする",
+                  "zh_CN": "包含玩家",
+                  "zh_TW": "包含玩家"
                 }
               },
               {
                 "key": "entityCulling.cullBehindCamera",
                 "label": {
                   "en_US": "Skip off-screen entities & block entities (frustum)",
-                  "ja_JP": "画面外のエンティティ・ブロックエンティティを即座に省く"
+                  "ja_JP": "画面外のエンティティ・ブロックエンティティを即座に省く",
+                  "zh_CN": "跳过视野外的实体与方块实体（视锥剔除）",
+                  "zh_TW": "跳過視野外的實體與方塊實體（視錐剔除）"
                 },
                 "description": {
                   "en_US": "Visually lossless; skips entities behind or outside the camera FOV before ray tests and animation work",
-                  "ja_JP": "見た目は変わりません。カメラの背後や視野外のMob・チェスト等の判定とアニメーション処理を省きます"
+                  "ja_JP": "見た目は変わりません。カメラの背後や視野外のMob・チェスト等の判定とアニメーション処理を省きます",
+                  "zh_CN": "画质无损；在射线检测与动画准备之前直接跳过镜头后方与视野外的生物、箱子等",
+                  "zh_TW": "畫質無損；在射線檢測與動畫準備之前直接跳過鏡頭後方與視野外的生物、儲物箱等"
                 }
               },
               {
                 "key": "entityCulling.skipHiddenPreparation",
                 "label": {
                   "en_US": "Also skip animation work for hidden entities",
-                  "ja_JP": "隠れたエンティティのアニメーション処理も省く"
+                  "ja_JP": "隠れたエンティティのアニメーション処理も省く",
+                  "zh_CN": "同时跳过隐藏实体的动画准备",
+                  "zh_TW": "同時跳過隱藏實體的動畫準備"
                 }
               },
               {
                 "key": "entityCulling.skipUnlitInVibrantVisuals",
                 "label": {
                   "en_US": "Vibrant Visuals: also skip hidden entities in complete darkness",
-                  "ja_JP": "Vibrant Visuals: 真っ暗な場所の隠れたエンティティも省く"
+                  "ja_JP": "Vibrant Visuals: 真っ暗な場所の隠れたエンティティも省く",
+                  "zh_CN": "Vibrant Visuals：同样跳过完全黑暗处的隐藏实体",
+                  "zh_TW": "Vibrant Visuals：同樣跳過完全黑暗處的隱藏實體"
                 }
               },
               {
                 "key": "entityCulling.distanceCulling",
                 "label": {
                   "en_US": "Distance limits",
-                  "ja_JP": "距離による制限"
+                  "ja_JP": "距離による制限",
+                  "zh_CN": "距离限制",
+                  "zh_TW": "距離限制"
                 }
               },
               {
                 "key": "entityCulling.mobDistance",
                 "label": {
                   "en_US": "Mob distance (0 = no limit)",
-                  "ja_JP": "Mobの描画距離（0で無制限）"
+                  "ja_JP": "Mobの描画距離（0で無制限）",
+                  "zh_CN": "生物渲染距离（0为不限）",
+                  "zh_TW": "生物渲染距離（0為不限）"
                 }
               },
               {
                 "key": "entityCulling.itemDistance",
                 "label": {
                   "en_US": "Item / XP orb distance",
-                  "ja_JP": "アイテム・経験値オーブの描画距離"
+                  "ja_JP": "アイテム・経験値オーブの描画距離",
+                  "zh_CN": "掉落物 / 经验球渲染距离",
+                  "zh_TW": "掉落物 / 經驗球渲染距離"
                 }
               },
               {
                 "key": "entityCulling.projectileDistance",
                 "label": {
                   "en_US": "Projectile distance",
-                  "ja_JP": "飛び道具の描画距離"
+                  "ja_JP": "飛び道具の描画距離",
+                  "zh_CN": "投射物渲染距离",
+                  "zh_TW": "投射物渲染距離"
                 }
               },
               {
                 "key": "entityCulling.playerDistance",
                 "label": {
                   "en_US": "Player distance (0 = no limit)",
-                  "ja_JP": "プレイヤーの描画距離（0で無制限）"
+                  "ja_JP": "プレイヤーの描画距離（0で無制限）",
+                  "zh_CN": "玩家渲染距离（0为不限）",
+                  "zh_TW": "玩家渲染距離（0為不限）"
                 }
               },
               {
                 "key": "entityCulling.maxVisibleEntities",
                 "label": {
                   "en_US": "Max visible entities (0 = no limit)",
-                  "ja_JP": "同時に描画するエンティティ上限（0で無制限）"
+                  "ja_JP": "同時に描画するエンティティ上限（0で無制限）",
+                  "zh_CN": "最大同时渲染实体数（0为不限）",
+                  "zh_TW": "最大同時渲染實體數（0為不限）"
                 },
                 "description": {
                   "en_US": "Draws the closest N entities (excluding local player, mounts, and protected entities); helps on low-end PCs and mob farms",
-                  "ja_JP": "近い順にN体だけ描画し、遠い個体を省きます（自分・騎乗物・保護対象は除く／Mob密集・低スペックPC向け）"
+                  "ja_JP": "近い順にN体だけ描画し、遠い個体を省きます（自分・騎乗物・保護対象は除く／Mob密集・低スペックPC向け）",
+                  "zh_CN": "仅按距离由近到远渲染前N个实体（不含自身、坐骑及保护对象），适合刷怪塔与低配电脑",
+                  "zh_TW": "僅依距離由近至遠渲染前N個實體（不含自身、坐騎及保護對象），適合刷怪塔與低配電腦"
                 }
               }
             ]
@@ -147,39 +185,51 @@
           {
             "title": {
               "en_US": "Block entities",
-              "ja_JP": "ブロックエンティティ"
+              "ja_JP": "ブロックエンティティ",
+              "zh_CN": "方块实体",
+              "zh_TW": "方塊實體"
             },
             "options": [
               {
                 "key": "blockEntityCulling.enabled",
                 "label": {
                   "en_US": "Block entity culling",
-                  "ja_JP": "ブロックエンティティのカリング"
+                  "ja_JP": "ブロックエンティティのカリング",
+                  "zh_CN": "方块实体剔除",
+                  "zh_TW": "方塊實體剔除"
                 },
                 "description": {
                   "en_US": "Chests, signs, banners, etc.",
-                  "ja_JP": "チェスト・看板・旗など"
+                  "ja_JP": "チェスト・看板・旗など",
+                  "zh_CN": "箱子、告示牌、旗帜等",
+                  "zh_TW": "儲物箱、告示牌、旗幟等"
                 }
               },
               {
                 "key": "blockEntityCulling.occlusion",
                 "label": {
                   "en_US": "Skip ones hidden behind blocks",
-                  "ja_JP": "ブロックの裏に隠れたものを描画しない"
+                  "ja_JP": "ブロックの裏に隠れたものを描画しない",
+                  "zh_CN": "跳过被方块遮挡的方块实体",
+                  "zh_TW": "跳過被方塊遮擋的方塊實體"
                 }
               },
               {
                 "key": "blockEntityCulling.distanceCulling",
                 "label": {
                   "en_US": "Distance limit",
-                  "ja_JP": "距離による制限"
+                  "ja_JP": "距離による制限",
+                  "zh_CN": "距离限制",
+                  "zh_TW": "距離限制"
                 }
               },
               {
                 "key": "blockEntityCulling.maxDistance",
                 "label": {
                   "en_US": "Maximum distance",
-                  "ja_JP": "描画距離"
+                  "ja_JP": "描画距離",
+                  "zh_CN": "最大渲染距离",
+                  "zh_TW": "最大渲染距離"
                 }
               }
             ]
@@ -187,28 +237,36 @@
           {
             "title": {
               "en_US": "Particles",
-              "ja_JP": "パーティクル"
+              "ja_JP": "パーティクル",
+              "zh_CN": "粒子",
+              "zh_TW": "粒子"
             },
             "options": [
               {
                 "key": "particleCulling.enabled",
                 "label": {
-                  "en_US": "Particle distance culling",
-                  "ja_JP": "パーティクルの距離カリング"
+                  "en_US": "Particle culling (distance & frustum)",
+                  "ja_JP": "パーティクルのカリング（距離・視錐台）",
+                  "zh_CN": "粒子剔除（距离与视锥）",
+                  "zh_TW": "粒子剔除（距離與視錐）"
                 }
               },
               {
                 "key": "particleCulling.maxDistance",
                 "label": {
                   "en_US": "Maximum distance (0 = no limit)",
-                  "ja_JP": "描画距離（0で無制限）"
+                  "ja_JP": "描画距離（0で無制限）",
+                  "zh_CN": "最大渲染距离（0为不限）",
+                  "zh_TW": "最大渲染距離（0為不限）"
                 }
               },
               {
                 "key": "particleCulling.disableAll",
                 "label": {
                   "en_US": "Disable all particles",
-                  "ja_JP": "すべてのパーティクルを描画しない"
+                  "ja_JP": "すべてのパーティクルを描画しない",
+                  "zh_CN": "禁用所有粒子渲染",
+                  "zh_TW": "停用所有粒子渲染"
                 }
               }
             ]
@@ -216,43 +274,57 @@
           {
             "title": {
               "en_US": "Visuals (optional)",
-              "ja_JP": "描画の省略（任意）"
+              "ja_JP": "描画の省略（任意）",
+              "zh_CN": "视觉省略（可选）",
+              "zh_TW": "視覺省略（選用）"
             },
             "options": [
               {
                 "key": "visuals.disableRainEffects",
                 "label": {
                   "en_US": "Disable rain splash / weather particle updates",
-                  "ja_JP": "雨・雪の飛沫パーティクル更新を省く"
+                  "ja_JP": "雨・雪の飛沫パーティクル更新を省く",
+                  "zh_CN": "跳过雨滴飞溅 / 天气粒子更新",
+                  "zh_TW": "跳過雨滴飛濺 / 天氣粒子更新"
                 }
               },
               {
                 "key": "visuals.disableSky",
                 "label": {
                   "en_US": "Disable sky rendering",
-                  "ja_JP": "空の描画を省く"
+                  "ja_JP": "空の描画を省く",
+                  "zh_CN": "禁用天空渲染",
+                  "zh_TW": "停用天空渲染"
                 }
               },
               {
                 "key": "visuals.disableNameTags",
                 "label": {
                   "en_US": "Disable entity name tags",
-                  "ja_JP": "エンティティのネームタグ描画を省く"
+                  "ja_JP": "エンティティのネームタグ描画を省く",
+                  "zh_CN": "禁用实体名称标签渲染",
+                  "zh_TW": "停用實體名稱標籤渲染"
                 },
                 "description": {
                   "en_US": "Helps in crowded multiplayer lobbies with many floating labels",
-                  "ja_JP": "マルチのロビーなどネームタグが多い場面で効きます"
+                  "ja_JP": "マルチのロビーなどネームタグが多い場面で効きます",
+                  "zh_CN": "在多人服务器大厅等悬浮文字较多的场景效果明显",
+                  "zh_TW": "在多人伺服器大廳等懸浮文字較多的場景效果明顯"
                 }
               },
               {
                 "key": "visuals.disableEntityEffects",
                 "label": {
                   "en_US": "Disable entity effects (fire / glow pass)",
-                  "ja_JP": "エンティティの炎・エフェクト描画パスを省く"
+                  "ja_JP": "エンティティの炎・エフェクト描画パスを省く",
+                  "zh_CN": "禁用实体附加特效渲染（着火等）",
+                  "zh_TW": "停用實體附加特效渲染（著火等）"
                 },
                 "description": {
                   "en_US": "Skips the extra entity effects render pass (e.g. fire overlays)",
-                  "ja_JP": "炎上などの追加エフェクト描画パスを省きます"
+                  "ja_JP": "炎上などの追加エフェクト描画パスを省きます",
+                  "zh_CN": "跳过实体附加特效渲染通道（如着火覆盖层）",
+                  "zh_TW": "跳過實體附加特效渲染通道（如著火覆蓋層）"
                 }
               }
             ]
@@ -260,51 +332,69 @@
           {
             "title": {
               "en_US": "Terrain culling (optional)",
-              "ja_JP": "地形チャンク制限（任意）"
+              "ja_JP": "地形チャンク制限（任意）",
+              "zh_CN": "地形区块限制（可选）",
+              "zh_TW": "地形區塊限制（選用）"
             },
             "options": [
               {
                 "key": "terrain.maxVerticalDelta",
                 "label": {
                   "en_US": "Vertical sub-chunk limit in blocks (0 = off, 32-256)",
-                  "ja_JP": "上下のサブチャンク描画上限（ブロック、0で無効）"
+                  "ja_JP": "上下のサブチャンク描画上限（ブロック、0で無効）",
+                  "zh_CN": "上下子区块渲染上限（方块，0为关闭）",
+                  "zh_TW": "上下子區塊渲染上限（方塊，0為關閉）"
                 },
                 "description": {
                   "en_US": "Skips sub-chunks far below/above you (e.g. deep caves while on the surface) without changing horizontal view",
-                  "ja_JP": "地上にいるときの深い地下など、上下に離れたサブチャンクを省きます（横の視界は維持）"
+                  "ja_JP": "地上にいるときの深い地下など、上下に離れたサブチャンクを省きます（横の視界は維持）",
+                  "zh_CN": "跳过上下相距过远的子区块（如地表时的深层洞穴），不影响水平视野",
+                  "zh_TW": "跳過上下相距過遠的子區塊（如地表時的深層洞穴），不影響水平視野"
                 }
               },
               {
                 "key": "terrain.maxBelowDepth",
                 "label": {
                   "en_US": "Underground depth limit in blocks (0 = off, 16-256)",
-                  "ja_JP": "足元より下のサブチャンク描画上限（ブロック、0で無効）"
+                  "ja_JP": "足元より下のサブチャンク描画上限（ブロック、0で無効）",
+                  "zh_CN": "地下深度子区块限制（方块，0为关闭）",
+                  "zh_TW": "地下深度子區塊限制（方塊，0為關閉）"
                 },
                 "description": {
                   "en_US": "Skips only deep underground sub-chunks below min(your Y, 64) - N, keeping surface valleys, oceans and mountains intact",
-                  "ja_JP": "Y=64（海面付近）または現在高度の低い方よりNブロックより深い地下だけ省きます（山の上から見下ろしても谷底や海は維持）"
+                  "ja_JP": "Y=64（海面付近）または現在高度の低い方よりNブロックより深い地下だけ省きます（山の上から見下ろしても谷底や海は維持）",
+                  "zh_CN": "仅跳过低于 min(当前Y, 64) - N 的深层地下子区块，高处俯瞰时保留山谷、海面与山峰",
+                  "zh_TW": "僅跳過低於 min(目前Y, 64) - N 的深層地下子區塊，高處俯瞰時保留山谷、海面與山峰"
                 }
               },
               {
                 "key": "terrain.maxDistance",
                 "label": {
                   "en_US": "Terrain draw distance cap in blocks (0 = off, 48-512)",
-                  "ja_JP": "地形の描画距離上限（ブロック、0で無効）"
+                  "ja_JP": "地形の描画距離上限（ブロック、0で無効）",
+                  "zh_CN": "地形渲染距离上限（方块，0为关闭）",
+                  "zh_TW": "地形渲染距離上限（方塊，0為關閉）"
                 },
                 "description": {
                   "en_US": "Skips distant sub-chunks without unloading them; reduces both CPU and GPU load",
-                  "ja_JP": "チャンク読み込みを維持したまま遠方の描画を省き、CPUとGPU負荷を下げます"
+                  "ja_JP": "チャンク読み込みを維持したまま遠方の描画を省き、CPUとGPU負荷を下げます",
+                  "zh_CN": "在不卸载区块的前提下跳过远处子区块渲染，同时降低CPU与GPU负载",
+                  "zh_TW": "在不卸載區塊的前提下跳過遠處子區塊渲染，同時降低CPU與GPU負載"
                 }
               },
               {
                 "key": "terrain.foliageDistance",
                 "label": {
                   "en_US": "Foliage / grass layer distance in blocks (0 = off, 32-256)",
-                  "ja_JP": "遠方の草花・葉レイヤーの描画上限（ブロック、0で無効）"
+                  "ja_JP": "遠方の草花・葉レイヤーの描画上限（ブロック、0で無効）",
+                  "zh_CN": "远处草花与树叶层渲染上限（方块，0为关闭）",
+                  "zh_TW": "遠處草花與樹葉層渲染上限（方塊，0為關閉）"
                 },
                 "description": {
                   "en_US": "Skips alpha-tested grass, flowers and leaves beyond N blocks while keeping opaque terrain and water intact",
-                  "ja_JP": "地面や水はそのまま残し、Nブロック以遠の草・花・葉レイヤーだけ省いて平地の負荷を下げます"
+                  "ja_JP": "地面や水はそのまま残し、Nブロック以遠の草・花・葉レイヤーだけ省いて平地の負荷を下げます",
+                  "zh_CN": "保留不透明地形与水面，仅跳过N方块以外的草、花与树叶层以减轻平地负载",
+                  "zh_TW": "保留不透明地形與水面，僅跳過N方塊以外的草、花與樹葉層以減輕平地負載"
                 }
               }
             ]
@@ -312,35 +402,45 @@
           {
             "title": {
               "en_US": "Occlusion (advanced)",
-              "ja_JP": "遮蔽判定（上級者向け）"
+              "ja_JP": "遮蔽判定（上級者向け）",
+              "zh_CN": "遮挡判定（高级）",
+              "zh_TW": "遮擋判定（進階）"
             },
             "options": [
               {
                 "key": "occlusion.maxDistance",
                 "label": {
                   "en_US": "Maximum test distance",
-                  "ja_JP": "判定する最大距離"
+                  "ja_JP": "判定する最大距離",
+                  "zh_CN": "最大检测距离",
+                  "zh_TW": "最大檢測距離"
                 }
               },
               {
                 "key": "occlusion.visibleRecheckFrames",
                 "label": {
                   "en_US": "Recheck visible targets every N frames",
-                  "ja_JP": "見えている対象を再判定する間隔（フレーム）"
+                  "ja_JP": "見えている対象を再判定する間隔（フレーム）",
+                  "zh_CN": "可见目标重检间隔（帧）",
+                  "zh_TW": "可見目標重檢間隔（幀）"
                 }
               },
               {
                 "key": "occlusion.blockLookupBudget",
                 "label": {
                   "en_US": "Block lookups per frame",
-                  "ja_JP": "1フレームあたりのブロック参照上限"
+                  "ja_JP": "1フレームあたりのブロック参照上限",
+                  "zh_CN": "每帧方块查询上限",
+                  "zh_TW": "每幀方塊查詢上限"
                 }
               },
               {
                 "key": "occlusion.actorMargin",
                 "label": {
                   "en_US": "Margin around entity hitboxes",
-                  "ja_JP": "エンティティ当たり判定の余白"
+                  "ja_JP": "エンティティ当たり判定の余白",
+                  "zh_CN": "实体碰撞箱边距",
+                  "zh_TW": "實體碰撞箱邊距"
                 }
               }
             ]
@@ -348,18 +448,24 @@
           {
             "title": {
               "en_US": "System",
-              "ja_JP": "システム"
+              "ja_JP": "システム",
+              "zh_CN": "系统",
+              "zh_TW": "系統"
             },
             "options": [
               {
                 "key": "system.disablePowerThrottling",
                 "label": {
                   "en_US": "Disable Windows power throttling",
-                  "ja_JP": "Windowsの電力スロットリングを無効化"
+                  "ja_JP": "Windowsの電力スロットリングを無効化",
+                  "zh_CN": "禁用 Windows 电源节流",
+                  "zh_TW": "停用 Windows 電源節流"
                 },
                 "description": {
                   "en_US": "EcoQoS can slow the game down",
-                  "ja_JP": "EcoQoSによる減速を防ぎます"
+                  "ja_JP": "EcoQoSによる減速を防ぎます",
+                  "zh_CN": "防止 EcoQoS 导致游戏降频减速",
+                  "zh_TW": "防止 EcoQoS 導致遊戲降頻減速"
                 }
               }
             ]

@@ -1,8 +1,9 @@
 {
   "name": "Strontium",
   "entry": "Strontium.dll",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "native",
   "platform": "client",
-  "description": "Client-side rendering optimizations: entity, block entity and particle culling."
+  "author": "sh-ayu",
+  "description": "Client-side rendering optimizations for Minecraft Bedrock: entity/block-entity/particle frustum & occlusion culling, plus optional terrain sub-chunk and foliage limits."
 }

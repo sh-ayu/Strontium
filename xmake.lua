@@ -27,11 +27,14 @@ if has_config("with_mod") then
         add_files("src/core/*.cpp", "src/mod/*.cpp")
         add_packages("levilamina", "nlohmann_json")
         add_rules("@levibuildscript/linkrule")
-        add_rules("@levibuildscript/modpacker", {modVersion = "0.1.0", modPlatform = "client"})
+        add_rules("@levibuildscript/modpacker", {modVersion = "1.0.0", modPlatform = "client"})
         after_build(function ()
             local out = path.join(os.projectdir(), "bin", "Strontium")
             os.mkdir(out)
             os.cp(path.join(os.projectdir(), "modmenu.json"), out)
+            if os.isfile(path.join(os.projectdir(), "LICENSE")) then
+                os.cp(path.join(os.projectdir(), "LICENSE"), path.join(out, "LICENSE"))
+            end
             if os.isfile(path.join(os.projectdir(), "assets", "icon.png")) then
                 os.cp(path.join(os.projectdir(), "assets", "icon.png"), path.join(out, "icon.png"))
             end

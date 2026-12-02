@@ -404,3 +404,15 @@
 - GPT-6 Luna 初見レビュー反映: High なし。Medium 指摘（48 ブロック以遠 `2.8` だと 1 ブロック隙間からの抜けリスク・コメント不整合）に対し `2.8 → 2.2`（中距離 `1.6 → 1.4`）へ調整しコメントを仕様と一致させて再テスト・再ビルド済み。
 - 検証: `strontium_tests` 226 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
 - 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-194844`）。SHA-256 一致: `Strontium.dll` `E500C368BEFC89D1108803863015C7F1C696668DC80C3650B34CCA364D08598A`。既存 `config.json` は保持。実機確認は未実施。
+- 実機確認（`f15df60`、15 チャンク、`maxBelowDepth: 48`、`foliageDistance: 96`、`maxDistance: 0`）:
+  - 見た目: 高所から見下ろしても谷底・海面の欠けなし（ユーザー確認）。
+  - `.stro stats`: 155 FPS（6.45 ms）。145 体読み込み環境で `budget hit` が前回 `7227x` → **`0x`**（セルテスト `30000 → 10625`）へ解消。99.2 体中 **46.2 体スキップ**（`off-screen (5p)` 36.2 + 遮蔽 8.0 + 距離 2.0）、パーティクル 11.8 中 1.0 スキップ、地形 1,223 チャンク中 地下 55.0 + 草花レイヤー 2,193.0 スキップ。
+  - `.stro bench 30`: OFF **144.5 FPS** (1% low 90.7, 6.92 ms) / ON **159.7 FPS** (1% low 98.7, 6.26 ms)、**+10.5%**（ラウンド別 `+9.7 / +11.6 / +10.4 / +7.5 / +11.5 / +12.5`、全ラウンド安定）。
+
+### 2026-12-02 v1.0.0 公開準備（多言語化・README・マニフェスト整備）
+
+- `modmenu.json`: `en_US` / `ja_JP` / `zh_CN` / `zh_TW` の 4 言語対応を完了（JSON 構文検証済み）。
+- `README.md` / `README.ja.md` / `README.zh_CN.md`: 実測ベンチマーク・対応環境・既定オン/オフ機能・コマンド・導入手順を 3 言語で整備。
+- `manifest.json` / `xmake.lua` / `lip.toml`: バージョンを `1.0.0` に統一、`after_build` で `LICENSE` も `bin/Strontium` に同梱するよう整備。初期設定（`Config.hpp`）は画質維持系のみ既定オン・見た目変更系はすべて既定オフの安全構成を確認。
+- 検証: `strontium_tests` 226 チェック、失敗 0。`Strontium` v1.0.0 ビルド成功（`Strontium.dll` SHA-256 `E500C368BEFC89D1108803863015C7F1C696668DC80C3650B34CCA364D08598A`、`modmenu.json` SHA-256 `6A33A1D936221F2C1A97D9D9917CF9B5B5AC5A08FA16E13BAFA3D1A78AF3AB4D`）。
+- 残課題（公開実行前の確認）: `assets/icon.png` の用意要否、GitHub リポジトリ（`github.com/sh-ayu/Strontium`）作成・`v1.0.0` タグ・Release ZIP 公開の実行確認。

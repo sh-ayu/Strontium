@@ -1,0 +1,22 @@
+format = 4
+id = "github.com/sh-ayu/Strontium"
+version = "1.0.0"
+
+[info]
+name = "Strontium"
+description = "Client-side rendering optimizations for Minecraft Bedrock: entity, block entity and particle frustum/occlusion culling, plus optional terrain and foliage limits."
+tags = ["optimization"]
+logo = "https://raw.githubusercontent.com/sh-ayu/Strontium/main/assets/icon.png"
+
+[[variants.""]]
+side = "client"
+platform = "win-x64"
+preserve = ["mods/Strontium/config/"]
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina#client" = "26.60.*"
+
+[[variants."".assets]]
+type = "zip"
+urls = ["https://{{id}}/releases/download/v{{version}}/Strontium-client-windows-x64.zip"]
+place = [{ src = "Strontium/", dest = "mods/Strontium/" }]
