@@ -1051,95 +1051,34 @@ void runOcclusionBenchmark() {
 
 void testTerrainQueue() {
     using namespace sr;
-    IndexRange r[kRangeSlotCount]{};
-    for (std::uint32_t i = 0; i < kRangeSlotCount; ++i) {
-        r[i] = {100 + i * 10, i + 1};
-    }
+    // Player-visible chunks (bit 0 set) are never skipped, regardless of distance.
+    CHECK(!shouldSkipShadowOnlyChunk(0x01, 1e8f, 64));
+    CHECK(!shouldSkipShadowOnlyChunk(0x03, 1e8f, 64));
+    CHECK(!shouldSkipShadowOnlyChunk(0x07, 1e8f, 16));
+    // Unmarked mask (0) or unknown camera bits are never skipped.
+    CHECK(!shouldSkipShadowOnlyChunk(0x00, 1e8f, 64));
+    CHECK(!shouldSkipShadowOnlyChunk(0x08, 1e8f, 64));
+    CHECK(!shouldSkipShadowOnlyChunk(0x0A, 1e8f, 64));
+    // Shadow-only chunks (bit 0 clear, bit 1 or 2 set) are skipped strictly beyond maxDistance.
+    CHECK(!shouldSkipShadowOnlyChunk(0x02, 64.0f * 64.0f, 64));
+    CHECK(shouldSkipShadowOnlyChunk(0x02, 64.0f * 64.0f + 1.0f, 64));
+    CHECK(shouldSkipShadowOnlyChunk(0x04, 100.0f * 100.0f, 64));
+    CHECK(shouldSkipShadowOnlyChunk(0x06, 100.0f * 100.0f, 64));
+    // Non-positive limit or non-finite distance never skips.
+    CHECK(!shouldSkipShadowOnlyChunk(0x02, 1e8f, 0));
+    CHECK(!shouldSkipShadowOnlyChunk(0x02, std::numeric_limits<float>::quiet_NaN(), 64));
+    CHECK(!shouldSkipShadowOnlyChunk(0x02, std::numeric_limits<float>::infinity(), 64));
 
-    // High LOD (lod = 0): verify single-slot and summed layers.
-    auto const h0 = computeRangeIndices(r, 0, false, false);
-    CHECK(h0.start == r[5].start && h0.count == r[5].count);
-    auto const h7 = computeRangeIndices(r, 7, false, false);
-    CHECK(h7.start == r[7].start && h7.count == r[7].count + r[8].count);
-    auto const h8 = computeRangeIndices(r, 8, false, false);
-    CHECK(h8.start == r[11].start && h8.count == r[11].count + r[12].count);
-    auto const h10 = computeRangeIndices(r, 10, false, false);
-    CHECK(h10.start == r[3].start && h10.count == r[3].count + r[4].count);
-    auto const h15 = computeRangeIndices(r, 15, false, false);
-    CHECK(h15.start == r[18].start && h15.count == r[18].count + r[19].count);
-    auto const h16 = computeRangeIndices(r, 16, false, false);
-    CHECK(h16.start == r[20].start && h16.count == r[20].count + r[21].count);
-
-    // Low LOD (lod = 1): flag40 toggles layer 0 and layer 10.
-    auto const l0_off = computeRangeIndices(r, 0, true, false);
-    CHECK(l0_off.start == r[4].start && l0_off.count == r[4].count + r[5].count + r[6].count + r[7].count);
-    auto const l0_on = computeRangeIndices(r, 0, true, true);
-    CHECK(l0_on.start == r[3].start && l0_on.count == r[3].count + r[4].count + r[5].count + r[6].count + r[7].count);
-    auto const l10_off = computeRangeIndices(r, 10, true, false);
-    CHECK(l10_off.start == r[3].start && l10_off.count == r[3].count);
-    auto const l10_on = computeRangeIndices(r, 10, true, true);
-    CHECK(l10_on.start == 0 && l10_on.count == 0);
-    auto const l14 = computeRangeIndices(r, 14, true, false);
-    CHECK(l14.start == r[17].start && l14.count == r[17].count + r[18].count);
-    auto const l2 = computeRangeIndices(r, 2, true, false);
-    CHECK(l2.start == 0 && l2.count == 0);
-
-    // buildLayerRenderObject: unsorted fast path vs sorted secondary lookup.
-    IndexRange unsorted[kRangeSlotCount]{};
-    for (std::uint32_t i = 0; i < kRangeSlotCount; ++i) unsorted[i] = {500 + i, 50 + i};
-    std::uint64_t const dummyChunkIdx = 42;
-    int dummyMat = 0;
-    auto const objOpaque = buildLayerRenderObject(dummyChunkIdx, &dummyMat, h0, unsorted, 0, false, false, true, 0x3);
-    CHECK(objOpaque.chunkIdx == dummyChunkIdx);
-    CHECK(objOpaque.materialPtr == &dummyMat);
-    CHECK(objOpaque.range1Start == h0.start && objOpaque.range1Count == h0.count);
-    CHECK(objOpaque.range2Start == h0.start && objOpaque.range2Count == h0.count);
-    CHECK(objOpaque.useUnsortedFlag == 1 && objOpaque.lod == 0 && objOpaque.isShiftLayer == 0);
-    CHECK(objOpaque.visibleCameraMask == 0x3);
-
-    auto const objBlend = buildLayerRenderObject(dummyChunkIdx, &dummyMat, h10, unsorted, 10, false, false, true, 0x1);
-    CHECK(objBlend.useUnsortedFlag == 0);
-    CHECK(objBlend.range1Start == h10.start && objBlend.range1Count == h10.count);
-    CHECK(objBlend.range2Start == unsorted[3].start && objBlend.range2Count == unsorted[3].count + unsorted[4].count);
-
-    auto const objShift = buildLayerRenderObject(dummyChunkIdx, &dummyMat, l14, unsorted, 14, true, false, false, 0x2);
-    CHECK(objShift.isShiftLayer == 1 && objShift.lod == 1 && objShift.useUnsortedFlag == 0);
-    CHECK(objShift.range2Start == unsorted[17].start && objShift.range2Count == unsorted[17].count + unsorted[18].count);
-
-    // MaterialLutCache: 2-slot hits within a frame and automatic invalidation on frame or map change.
-    MaterialLutCache cache;
-    int lookups = 0;
-    auto lookup = [&](std::size_t id, bool lowLod) -> void const* {
-        ++lookups;
-        return reinterpret_cast<void const*>(static_cast<std::uintptr_t>(0x1000 + id * 2 + (lowLod ? 1 : 0)));
-    };
-    int a = 0, b = 0, hA = 0, rA = 0, hB = 0, rB = 0;
-    MaterialLutCache::Key keyA{1, &a, &hA, &rA, 34};
-    MaterialLutCache::Key keyB{1, &b, &hB, &rB, 34};
-    auto const* m1 = cache.get(keyA, 0, false, lookup);
-    auto const* m2 = cache.get(keyA, 0, false, lookup);
-    auto const* m3 = cache.get(keyB, 0, false, lookup);
-    auto const* m4 = cache.get(keyA, 0, false, lookup);
-    auto const* m5 = cache.get(keyB, 0, false, lookup);
-    CHECK(m1 == m2 && m1 == m4 && m3 == m5);
-    CHECK(lookups == 2);
-
-    // Next frame invalidates cached pointers automatically.
-    MaterialLutCache::Key keyANextFrame{2, &a, &hA, &rA, 34};
-    cache.get(keyANextFrame, 0, false, lookup);
-    CHECK(lookups == 3);
-
-    // Changing mapSize within the same frame also invalidates.
-    MaterialLutCache::Key keyA2{2, &a, &hA, &rA, 35};
-    cache.get(keyA2, 0, false, lookup);
-    CHECK(lookups == 4);
-
-    // Old config without "terrain" loads cleanly with default false, and addMissingKeys fills it.
-    auto const oldCfg = parseConfig(R"({"version":1,"enabled":true})");
-    CHECK(!oldCfg.terrain.fastChunkQueue);
+    // Old configs (without terrain, or with legacy fastChunkQueue key) load cleanly with defaults.
+    auto const oldCfg = parseConfig(R"({"version":1,"enabled":true,"terrain":{"fastChunkQueue":true}})");
+    CHECK(!oldCfg.terrain.limitShadowChunks);
+    CHECK(oldCfg.terrain.shadowChunkDistance == 64);
+    auto const clampedCfg = parseConfig(R"({"version":1,"terrain":{"limitShadowChunks":true,"shadowChunkDistance":4}})");
+    CHECK(clampedCfg.terrain.limitShadowChunks);
+    CHECK(clampedCfg.terrain.shadowChunkDistance == 16);
     auto const filled = addMissingKeys(R"({"version":1,"enabled":true})");
-    CHECK(filled.find("\"terrain\"") != std::string::npos);
-    CHECK(filled.find("\"fastChunkQueue\": false") != std::string::npos);
+    CHECK(filled.find("\"limitShadowChunks\": false") != std::string::npos);
+    CHECK(filled.find("\"shadowChunkDistance\": 64") != std::string::npos);
 }
 
 } // namespace

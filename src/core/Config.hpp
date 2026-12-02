@@ -58,9 +58,11 @@ struct SystemConfig {
 };
 
 struct TerrainConfig {
-    // Replaces LevelRendererCamera::queueChunk's per-layer calls with an inlined scan and O(1)
-    // material lookup table. Verified by game version and exact bytes; output is identical.
-    bool fastChunkQueue = false;
+    // Vibrant Visuals: skips queuing shadow-only terrain sub-chunks (outside the player camera's
+    // view) beyond shadowChunkDistance blocks. Off by default because distant off-screen terrain
+    // may cast fewer long shadows at low sun angles.
+    bool limitShadowChunks = false;
+    int shadowChunkDistance = 64;
 };
 
 struct ConfigData {

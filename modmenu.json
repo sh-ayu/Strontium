@@ -227,14 +227,21 @@
             },
             "options": [
               {
-                "key": "terrain.fastChunkQueue",
+                "key": "terrain.limitShadowChunks",
                 "label": {
-                  "en_US": "Fast terrain chunk queueing (experimental)",
-                  "ja_JP": "地形チャンクの描画キュー登録を高速化（実験的）"
+                  "en_US": "Vibrant Visuals: limit off-screen shadow chunks",
+                  "ja_JP": "Vibrant Visuals: 視界外の遠い影専用チャンクを省く"
                 },
                 "description": {
-                  "en_US": "Inlines empty-layer checks and caches terrain material lookups; visually identical",
-                  "ja_JP": "空レイヤーの呼び出しを省きマテリアル検索をキャッシュします。見た目は変わりません"
+                  "en_US": "Reduces terrain queueing and render-thread load; distant off-screen terrain may cast fewer long shadows",
+                  "ja_JP": "地形キューと描画スレッドの負荷を下げます（背後の遠い山などの長い影が減る場合があります）"
+                }
+              },
+              {
+                "key": "terrain.shadowChunkDistance",
+                "label": {
+                  "en_US": "Off-screen shadow chunk distance (blocks)",
+                  "ja_JP": "視界外の影専用チャンクを残す距離（ブロック）"
                 }
               }
             ]

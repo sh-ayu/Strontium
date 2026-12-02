@@ -292,3 +292,17 @@
   - Low: 頂点バッファ tag 3 の第 2 ストリーム読み取りを短絡評価に修正。
 - 検証: `strontium_tests` 180 チェック、失敗 0。`Strontium.dll` ビルド成功（警告なし）。
 - 配置: `マイ1.26.60.05インスタンス` へ配置（バックアップ `mod-backups\Strontium-20261202-014818`）。SHA-256 一致: `Strontium.dll` `01729D9CABB69FA34CD388280FED944F9E92052E30E19C12CE03DF02FD6FA347`、`modmenu.json` `1878C59B4C574AE8650D2E88426E129FCEF6A8429DAB827E71FF34B072906BAB`。既存 `config.json` は未変更。実機での描画・ベンチは未確認。
+
+### 2026-12-02 `fastChunkQueue` 実機検証結果と `terrain.limitShadowChunks` への置き換え
+
+- `fastChunkQueue` 実機検証（VV オン地上）:
+  - 6,773 チャンク（非空レイヤー 8,505、1 チャンク平均 1.25 レイヤー）で正常動作。
+  - `.stro bench 30`: OFF 87.8 FPS (11.39 ms) / ON 87.5 FPS (11.42 ms)、−0.3%（誤差の範囲）。
+  - 同地点 `.stro off` vs `.stro on`（3,075 チャンク）: `level pre-render` 2.81 ms → 2.73 ms（−0.08 ms のみ）。命令数ではなくヒープ上に散らばったチャンク配列のキャッシュミス自体が律速と判明したため、複雑な `fastChunkQueue` は撤去。
+  - 日本語チャット入力時に `amdxc64.dll`（`ID3D12Device::CreateGraphicsPipelineState` 経由、`0xC000001D`）でクラッシュが 1 回発生（Strontium のスタックフレーム無し）。
+- 代替実装: `terrain.limitShadowChunks`（既定 `false`）＋ `terrain.shadowChunkDistance`（既定 `64`、16〜512 ブロック）。
+  - `LevelRendererCamera::queueChunk`（`0x537dde0`）の入口で `mVisibleCameraSet`（`shared+0x3f`）と `mDistanceFromCamera2`（`rci+0x0`）を確認し、確認済みの影専用ビット（`0x02`/`0x04` のみ、プレイヤーカメラ bit 0 なし）かつ設定距離超のチャンクを早期 `return` で省略。プレイヤー視界内の全チャンクと近距離の背後・上空の影チャンクはそのまま残す。
+  - メインスレッドのキュー投入と RenderDragon 描画スレッド（VV 地上で 18.5〜20 ms）の双方の負荷を直接減らす狙い。
+- GPT-6.2-sol 初見レビュー反映: High なし。Medium（`E9` 連結許可を廃止し先頭完全一致のみ許可）と Low（確認済み影ビット `0x02`/`0x04` 以外の未知ビットは通す）を反映。
+- 検証: `strontium_tests` 169 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
+- 配置: `マイ1.26.60.05インスタンス` へ配置（バックアップ `mod-backups\Strontium-20261202-1018` 系）。SHA-256 一致確認済み。既存 `config.json` は未変更。実機効果・見た目は未確認。
