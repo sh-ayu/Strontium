@@ -5,6 +5,7 @@
 #include "core/ConfigJson.hpp"
 #include "core/Culling.hpp"
 #include "core/Occlusion.hpp"
+#include "core/TerrainCull.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -1073,9 +1074,38 @@ void testBehindCameraAndVisualsConfig() {
     // Old config loads cleanly with new defaults
     auto const oldCfg = parseConfig(R"({"version":1,"enabled":true})");
     CHECK(oldCfg.entityCulling.cullBehindCamera);
+    CHECK(oldCfg.entityCulling.maxVisibleEntities == 0);
     CHECK(!oldCfg.particleCulling.disableAll);
     CHECK(!oldCfg.visuals.disableRainEffects);
     CHECK(!oldCfg.visuals.disableSky);
+    CHECK(oldCfg.terrain.maxVerticalDelta == 0);
+    CHECK(oldCfg.terrain.maxDistance == 0);
+
+    // Clamping for entity cap and terrain limits
+    auto const clamped = parseConfig(
+        R"({"version":1,"entityCulling":{"maxVisibleEntities":9999},"terrain":{"maxVerticalDelta":10,"maxDistance":10}})"
+    );
+    CHECK(clamped.entityCulling.maxVisibleEntities == 512);
+    CHECK(clamped.terrain.maxVerticalDelta == 32);
+    CHECK(clamped.terrain.maxDistance == 48);
+
+    // partitionClosestCap keeps the closest N candidates
+    std::vector<DistanceCandidate> cands{{50.0, 0}, {10.0, 1}, {30.0, 2}, {20.0, 3}, {40.0, 4}};
+    std::size_t const keep = partitionClosestCap(cands, 2);
+    CHECK(keep == 2);
+    double maxKept = 0.0, minDropped = 1e9;
+    for (std::size_t i = 0; i < keep; ++i) maxKept = std::max(maxKept, cands[i].distSq);
+    for (std::size_t i = keep; i < cands.size(); ++i) minDropped = std::min(minDropped, cands[i].distSq);
+    CHECK(maxKept <= minDropped);
+    CHECK(maxKept == 20.0);
+
+    // decideTerrainSubChunk: vertical & distance limits
+    CHECK(decideTerrainSubChunk(64, 70.0, 100.0f, 0, 0) == TerrainCullReason::Keep);
+    CHECK(decideTerrainSubChunk(64, 70.0, 100.0f, 64, 0) == TerrainCullReason::Keep);     // center 72, delta 2
+    CHECK(decideTerrainSubChunk(-48, 70.0, 100.0f, 64, 0) == TerrainCullReason::Vertical); // center -40, delta 110
+    CHECK(decideTerrainSubChunk(64, 70.0, 200.0f * 200.0f, 64, 128) == TerrainCullReason::Distance);
+    CHECK(decideTerrainSubChunk(64, 70.0, 100.0f * 100.0f, 64, 128) == TerrainCullReason::Keep);
+    CHECK(decideTerrainSubChunk(-48, std::numeric_limits<double>::quiet_NaN(), -1.0f, 64, 128) == TerrainCullReason::Keep);
 }
 
 } // namespace

@@ -19,6 +19,7 @@ void sanitize(ConfigData& config) {
     clampDistance(config.entityCulling.itemDistance);
     clampDistance(config.entityCulling.projectileDistance);
     clampDistance(config.entityCulling.playerDistance);
+    config.entityCulling.maxVisibleEntities = std::clamp(config.entityCulling.maxVisibleEntities, 0, 512);
     config.blockEntityCulling.maxDistance = std::clamp(config.blockEntityCulling.maxDistance, 8, 1024);
     clampDistance(config.particleCulling.maxDistance);
     config.occlusion.maxDistance = std::clamp(config.occlusion.maxDistance, 8, 256);
@@ -26,6 +27,12 @@ void sanitize(ConfigData& config) {
     config.occlusion.blockLookupBudget = std::clamp(config.occlusion.blockLookupBudget, 1000, 500000);
     if (!std::isfinite(config.occlusion.actorMargin)) config.occlusion.actorMargin = 1.0;
     config.occlusion.actorMargin = std::clamp(config.occlusion.actorMargin, 0.0, 8.0);
+    if (config.terrain.maxVerticalDelta != 0) {
+        config.terrain.maxVerticalDelta = std::clamp(config.terrain.maxVerticalDelta, 32, 256);
+    }
+    if (config.terrain.maxDistance != 0) {
+        config.terrain.maxDistance = std::clamp(config.terrain.maxDistance, 48, 512);
+    }
 }
 
 } // namespace sr

@@ -130,6 +130,17 @@
                   "en_US": "Player distance (0 = no limit)",
                   "ja_JP": "プレイヤーの描画距離（0で無制限）"
                 }
+              },
+              {
+                "key": "entityCulling.maxVisibleEntities",
+                "label": {
+                  "en_US": "Max visible entities (0 = no limit)",
+                  "ja_JP": "同時に描画するエンティティ上限（0で無制限）"
+                },
+                "description": {
+                  "en_US": "Draws the closest N entities (excluding local player, mounts, and protected entities); helps on low-end PCs and mob farms",
+                  "ja_JP": "近い順にN体だけ描画し、遠い個体を省きます（自分・騎乗物・保護対象は除く／Mob密集・低スペックPC向け）"
+                }
               }
             ]
           },
@@ -220,6 +231,36 @@
                 "label": {
                   "en_US": "Disable sky rendering",
                   "ja_JP": "空の描画を省く"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Terrain culling (optional)",
+              "ja_JP": "地形チャンク制限（任意）"
+            },
+            "options": [
+              {
+                "key": "terrain.maxVerticalDelta",
+                "label": {
+                  "en_US": "Vertical sub-chunk limit in blocks (0 = off, 32-256)",
+                  "ja_JP": "上下のサブチャンク描画上限（ブロック、0で無効）"
+                },
+                "description": {
+                  "en_US": "Skips sub-chunks far below/above you (e.g. deep caves while on the surface) without changing horizontal view",
+                  "ja_JP": "地上にいるときの深い地下など、上下に離れたサブチャンクを省きます（横の視界は維持）"
+                }
+              },
+              {
+                "key": "terrain.maxDistance",
+                "label": {
+                  "en_US": "Terrain draw distance cap in blocks (0 = off, 48-512)",
+                  "ja_JP": "地形の描画距離上限（ブロック、0で無効）"
+                },
+                "description": {
+                  "en_US": "Skips distant sub-chunks without unloading them; reduces both CPU and GPU load",
+                  "ja_JP": "チャンク読み込みを維持したまま遠方の描画を省き、CPUとGPU負荷を下げます"
                 }
               }
             ]

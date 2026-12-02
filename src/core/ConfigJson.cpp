@@ -9,17 +9,19 @@ namespace sr {
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(EntityCullingConfig, enabled, occlusion, occludePlayers,
                                                 cullBehindCamera, distanceCulling, mobDistance, itemDistance,
-                                                projectileDistance, playerDistance, skipHiddenPreparation,
-                                                skipUnlitInVibrantVisuals)
+                                                projectileDistance, playerDistance, maxVisibleEntities,
+                                                skipHiddenPreparation, skipUnlitInVibrantVisuals)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BlockEntityCullingConfig, enabled, occlusion, distanceCulling,
                                                 maxDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ParticleCullingConfig, enabled, maxDistance, disableAll)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(VisualsConfig, disableRainEffects, disableSky)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TerrainConfig, maxVerticalDelta, maxDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OcclusionConfig, maxDistance, visibleRecheckFrames,
                                                 blockLookupBudget, actorMargin)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SystemConfig, disablePowerThrottling)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ConfigData, version, enabled, showMessages, entityCulling,
-                                                blockEntityCulling, particleCulling, visuals, occlusion, system)
+                                                blockEntityCulling, particleCulling, visuals, terrain, occlusion,
+                                                system)
 
 namespace {
 using Json = nlohmann::json;

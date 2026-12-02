@@ -332,3 +332,15 @@
 - GPT-6 Luna 初見レビュー反映: High なし。Medium（`skyDark` の遅延評価化）と Low（`isBoxBehindCamera` の有限性チェック追加）を反映。
 - 検証: `strontium_tests` 163 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
 - 配置: `マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-120840`）。SHA-256 一致: `Strontium.dll` `D5874C00E788369AF4F048F08BE060DD4A184E13259E7513D4D4FBDAC66374A8`、`modmenu.json` `845EBC9D4A7DFD4E574DF804179C83ED1F7D2CDDF00F2D62F3E8A485AB0DE728`。実機確認は未実施。
+
+### 2026-12-02 エンティティ描画数上限（近い順）＆地形サブチャンク垂直・距離カット
+
+- 実装（すべて既定オフ `0`、旧 `config.json` 互換維持）:
+  1. `entityCulling.maxVisibleEntities`（0〜512、既定 `0`）: `RenderQueueHook` で通常カリングを通過した保護対象外エンティティ（`ActorCategory::Never`・ローカルプレイヤー・騎乗物・`!occludePlayers` 時のプレイヤーは保護）を `partitionClosestCap()`（O(N) `nth_element`）で近い順に N 体だけ残し、残りを `ShadowOnly`（VV 暗所時はスキップ対象）へ切り替える。
+  2. `terrain.maxVerticalDelta`（0 または 32〜256、既定 `0`）＆ `terrain.maxDistance`（0 または 48〜512、既定 `0`）: `src/core/TerrainCull.hpp` + `src/mod/TerrainQueueHook.cpp`。初回有効化時にのみ `LevelRendererCamera::queueChunk`（RVA `0x537dde0`、1.26.60 バージョンガード＋PE ヘッダ検証＋4 箇所 66 バイト検証付き）をフックし、サブチャンク中心 Y とカメラ Y の差、または距離二乗が上限を超えたサブチャンクを早期 `return` でスキップ。両方 `0` へ戻した際は実行中スレッド競合を避けるため即パススルーで維持し、Mod 無効化時に `inFlight` ドレイン後に解除する。
+- GPT-6 Luna 初見レビュー反映:
+  - High なし。
+  - Medium: `RenderHooks.cpp` の `eye` / `distSq` の有限性チェック追加、`modmenu.json` の `maxVisibleEntities` 説明に保護対象除外を明記。`TerrainQueueHook.cpp` の `readable()` / `matches()` の加算オーバーフロー防止と DOS/NT ヘッダ検証を追加（`ll::data::Version` は `major/minor/patch` の 3 要素のため、ビルド特定は 66 バイトの RIP 相対オフセット込み命令一致で担保。`detour` 内の `shared` は既に null チェック済み）。
+  - Low: 両設定 `0` 時のパススルー維持は実行中競合回避の意図的設計としてそのまま。
+- 検証: `strontium_tests` 178 チェック、失敗 0（`partitionClosestCap`, `decideTerrainSubChunk`, 旧 `config.json` 互換テスト含む）。`Strontium.dll` リリースビルド成功（警告なし）。
+- 配置: ゲーム停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-124945`）。SHA-256 一致: `Strontium.dll` `25564B5340491C1AE6F650C712FDFAD5EFE0748C3AC338C4548CB3DBFFBA520E`、`modmenu.json` `B58D07E892D1C9570AE69DA8B66CB9A167D2F5A722A777C876BEA3C3BFC87AAD`。既存 `config.json` は保持。実機確認は未実施。

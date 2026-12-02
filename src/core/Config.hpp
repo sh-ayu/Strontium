@@ -19,6 +19,8 @@ struct EntityCullingConfig {
     int itemDistance = 64;
     int projectileDistance = 64;
     int playerDistance = 0;
+    // Maximum number of visible entities drawn per frame (closest first). 0 = no limit (default).
+    int maxVisibleEntities = 0;
     // Also skips the data-driven render preparation of culled entities (animation, Molang).
     // Uses an unexported game function, verified by version and bytes. Nothing visible changes:
     // only actors already culled are skipped, and only while no shadow maps are drawn.
@@ -52,6 +54,14 @@ struct VisualsConfig {
     bool disableSky = false;
 };
 
+struct TerrainConfig {
+    // Optional sub-chunk culling in LevelRendererCamera::queueChunk (0 = disabled by default).
+    // maxVerticalDelta skips sub-chunks farther than N blocks above/below the camera (e.g. deep caves).
+    int maxVerticalDelta = 0;
+    // maxDistance skips sub-chunks farther than N blocks from the camera without unloading chunks.
+    int maxDistance = 0;
+};
+
 struct OcclusionConfig {
     // Actors and block entities beyond this distance are not ray tested (they are drawn).
     int maxDistance = 96;
@@ -76,6 +86,7 @@ struct ConfigData {
     BlockEntityCullingConfig blockEntityCulling;
     ParticleCullingConfig particleCulling;
     VisualsConfig visuals;
+    TerrainConfig terrain;
     OcclusionConfig occlusion;
     SystemConfig system;
 };

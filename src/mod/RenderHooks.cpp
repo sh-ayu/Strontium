@@ -577,6 +577,17 @@ LL_TYPE_INSTANCE_HOOK(
             forward = Vec3d{f.x, f.y, f.z};
         }
     }
+    int const entityCap = settings->config.entityCulling.maxVisibleEntities;
+    struct CapTarget {
+        Actor* actor;
+        ShadowContext* context;
+        std::optional<bool> dark;
+    };
+    thread_local std::vector<DistanceCandidate> capDist;
+    thread_local std::vector<CapTarget> capTargets;
+    capDist.clear();
+    capTargets.clear();
+
     for (auto&& [actor, context] : queue) {
         Actor* target = actor.get();
         if (!target) continue;
@@ -591,7 +602,7 @@ LL_TYPE_INSTANCE_HOOK(
         }
         counters.queueSeen.add();
         // Lazy darkness check: evaluated at most once per actor, only when occlusion ray tests are
-        // about to run or after the actor is already culled by distance/behind-camera in VV.
+        // about to run or after the actor is already culled by distance/behind-camera/cap in VV.
         std::optional<bool> darkCached;
         auto isDark = [&]() -> bool {
             if (!darkCached) {
@@ -621,12 +632,53 @@ LL_TYPE_INSTANCE_HOOK(
         }
         if (decision == ActorDecision::Draw) {
             context = ShadowContext::FullDraw;
+            if (entityCap > 0 && std::isfinite(eye->x) && std::isfinite(eye->y) && std::isfinite(eye->z)
+                && !isLocalOrMounted(*target)) {
+                auto const cat = categorize(static_cast<std::uint32_t>(target->getEntityTypeId()), target->isPlayer());
+                bool const cappable = cat != ActorCategory::Never
+                                      && (cat != ActorCategory::Player || settings->config.entityCulling.occludePlayers);
+                if (cappable) {
+                    auto const& p = target->getPosition();
+                    if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+                        double const dx = p.x - eye->x, dy = p.y - eye->y, dz = p.z - eye->z;
+                        double const distSq = dx * dx + dy * dy + dz * dz;
+                        if (std::isfinite(distSq)) {
+                            capDist.push_back({distSq, capTargets.size()});
+                            capTargets.push_back({target, &context, darkCached});
+                        }
+                    }
+                }
+            }
         } else {
             context = ShadowContext::ShadowOnly;
             next.insert(target);
             if (checkDark && isDark()) {
                 nextDark.insert(target);
                 counters.queueSkyDark.add();
+            }
+        }
+    }
+    if (entityCap > 0 && capDist.size() > static_cast<std::size_t>(entityCap)) {
+        std::size_t const keep = partitionClosestCap(capDist, static_cast<std::size_t>(entityCap));
+        for (std::size_t i = keep; i < capDist.size(); ++i) {
+            auto& entry = capTargets[capDist[i].index];
+            *entry.context = ShadowContext::ShadowOnly;
+            next.insert(entry.actor);
+            counters.queueCapped.add();
+            if (checkDark) {
+                bool dark = false;
+                if (entry.dark) {
+                    dark = *entry.dark;
+                } else {
+                    try {
+                        dark = skyDark(*entry.actor);
+                    } catch (...) {
+                    }
+                }
+                if (dark) {
+                    nextDark.insert(entry.actor);
+                    counters.queueSkyDark.add();
+                }
             }
         }
     }

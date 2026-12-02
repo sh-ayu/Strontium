@@ -29,7 +29,7 @@ struct Counter {
 
 struct Counters {
     Counter actorsSeen, actorsDistance, actorsOccluded, actorsOtherPass;
-    Counter queueSeen, queueDistance, queueBehindCamera, queueOccluded;
+    Counter queueSeen, queueDistance, queueBehindCamera, queueOccluded, queueCapped;
     Counter blocksSeen, blocksDistance, blocksOccluded, blocksOtherPass, blocksKeptForMetadata;
     Counter particlesSeen, particlesCulled;
     Counter rayLookups, budgetExhausted, worldLookups;
@@ -39,6 +39,7 @@ struct Counters {
     Counter rdRenderThreadUs, rdWaitUs, rdSamples;
     Counter actorDrawNs, actorDrawCount, checkNs;
     Counter batchSkipped, nativeShadowEntries, queueSkyDark;
+    Counter terrainChunksTotal, terrainSkippedVertical, terrainSkippedDistance;
 };
 
 // UI functions timed twice: outermost (includes every other mod's hook on that function) and
@@ -56,7 +57,7 @@ struct StatsSnapshot {
     std::uint64_t frames = 0;
     double seconds = 0;
     std::uint64_t actorsSeen = 0, actorsDistance = 0, actorsOccluded = 0, actorsOtherPass = 0;
-    std::uint64_t queueSeen = 0, queueDistance = 0, queueBehindCamera = 0, queueOccluded = 0;
+    std::uint64_t queueSeen = 0, queueDistance = 0, queueBehindCamera = 0, queueOccluded = 0, queueCapped = 0;
     std::uint64_t blocksSeen = 0, blocksDistance = 0, blocksOccluded = 0, blocksOtherPass = 0, blocksKeptForMetadata = 0;
     std::uint64_t particlesSeen = 0, particlesCulled = 0;
     std::uint64_t rayLookups = 0, budgetExhausted = 0, worldLookups = 0;
@@ -67,6 +68,7 @@ struct StatsSnapshot {
     double rdGpuMs = -1, rdTargetMs = -1;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
     std::uint64_t batchSkipped = 0, nativeShadowEntries = 0, queueSkyDark = 0;
+    std::uint64_t terrainChunksTotal = 0, terrainSkippedVertical = 0, terrainSkippedDistance = 0;
 };
 
 // Which part of the frame the game thread is in, set by the timing hooks (ProfileHooks.cpp) and
@@ -130,6 +132,12 @@ void allowBatchSkipHook(); // called on enable
 bool uninstallBatchSkipHook();
 std::string batchSkipHookStatus();
 bool batchSkipHookInstalled();
+// Optional terrain sub-chunk culling hook (TerrainQueueHook.cpp).
+void ensureTerrainQueueHook();
+void allowTerrainQueueHook();
+bool uninstallTerrainQueueHook();
+std::string terrainQueueHookStatus();
+bool terrainQueueHookInstalled();
 // Arke with a shader pack enabled (ArkeGuard.cpp); polled by the config watcher thread.
 void pollArkeState();
 bool arkeShadersActive();

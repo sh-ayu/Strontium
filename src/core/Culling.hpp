@@ -5,8 +5,10 @@
 #include "core/Config.hpp"
 #include "core/Occlusion.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <unordered_map>
+#include <vector>
 
 namespace sr {
 
@@ -65,6 +67,26 @@ inline bool isBoxBehindCamera(Vec3d const& eye, Vec3d const& forward, Box const&
     double const pz = forward.z >= 0.0 ? box.max.z : box.min.z;
     double const dot = (px - eye.x) * forward.x + (py - eye.y) * forward.y + (pz - eye.z) * forward.z;
     return dot < -margin;
+}
+
+struct DistanceCandidate {
+    double distSq = 0.0;
+    std::size_t index = 0;
+};
+
+// Partitions `candidates` in O(N) so that the `cap` closest entries come first and everything
+// from index `cap` onward is strictly no closer than the cap-th closest entry.
+inline std::size_t partitionClosestCap(std::vector<DistanceCandidate>& candidates, std::size_t cap) {
+    if (cap == 0 || candidates.size() <= cap) return candidates.size();
+    std::nth_element(
+        candidates.begin(),
+        candidates.begin() + static_cast<std::ptrdiff_t>(cap),
+        candidates.end(),
+        [](DistanceCandidate const& a, DistanceCandidate const& b) {
+            return a.distSq < b.distSq || (a.distSq == b.distSq && a.index < b.index);
+        }
+    );
+    return cap;
 }
 
 // Remembers the last occlusion result for each target so that visible targets are only re-tested

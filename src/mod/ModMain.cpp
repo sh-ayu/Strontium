@@ -249,6 +249,7 @@ bool Mod::enable() {
     }
     installProfileHooks();
     allowBatchSkipHook();
+    allowTerrainQueueHook();
     if (!installRenderHooks()) {
         logger().error("Could not install the render hooks. Culling stays off.");
         disable();
@@ -292,7 +293,8 @@ bool Mod::disable() {
     drain(500ms);
     bool const profiles = uninstallProfileHooks();
     bool const batch = uninstallBatchSkipHook();
-    bool const renders = uninstallRenderHooks() && profiles && batch;
+    bool const terrain = uninstallTerrainQueueHook();
+    bool const renders = uninstallRenderHooks() && profiles && batch && terrain;
     bool const commands = CommandHook::unhook();
     bool const frames = FrameHook::unhook();
     bool const drained = drain(500ms);
@@ -351,10 +353,12 @@ void Mod::afterFrame() {
     rt.localPlayer.store(local, std::memory_order_relaxed);
     rt.localVehicle.store(vehicle, std::memory_order_relaxed);
     onFrameEnd(frame);
-    // The batch skip hook is installed (after its checks) only once the option is turned on.
-    if (auto const* settings = rt.settings.load(std::memory_order_acquire);
-        settings && settings->active && settings->config.entityCulling.skipHiddenPreparation) {
-        ensureBatchSkipHook();
+    // The batch skip and terrain culling hooks are installed (after their checks) only once enabled.
+    if (auto const* settings = rt.settings.load(std::memory_order_acquire); settings && settings->active) {
+        if (settings->config.entityCulling.skipHiddenPreparation) ensureBatchSkipHook();
+        if (settings->config.terrain.maxVerticalDelta > 0 || settings->config.terrain.maxDistance > 0) {
+            ensureTerrainQueueHook();
+        }
     }
     // RenderDragon's own timings for the last completed frame (read-only queries).
     if (auto* builder = renderDragonFrameBuilder()) {
@@ -389,6 +393,7 @@ void Mod::afterFrame() {
         s.queueDistance = c.queueDistance.take();
         s.queueBehindCamera = c.queueBehindCamera.take();
         s.queueOccluded = c.queueOccluded.take();
+        s.queueCapped = c.queueCapped.take();
         s.blocksSeen = c.blocksSeen.take();
         s.blocksDistance = c.blocksDistance.take();
         s.blocksOccluded = c.blocksOccluded.take();
@@ -405,6 +410,9 @@ void Mod::afterFrame() {
         s.batchSkipped = c.batchSkipped.take();
         s.nativeShadowEntries = c.nativeShadowEntries.take();
         s.queueSkyDark = c.queueSkyDark.take();
+        s.terrainChunksTotal = c.terrainChunksTotal.take();
+        s.terrainSkippedVertical = c.terrainSkippedVertical.take();
+        s.terrainSkippedDistance = c.terrainSkippedDistance.take();
         s.updateNs = c.updateNs.take();
         s.worldPassNs = c.worldPassNs.take();
         s.queueBuildNs = c.queueBuildNs.take();
@@ -572,8 +580,9 @@ std::vector<std::string> Mod::statsText() {
                     runtime().bypass.load() ? " (benchmark OFF phase)" : ""),
         fmt::format("Entities/frame: {:.1f} drawn-checked, culled {:.1f} by distance + {:.1f} by occlusion, {:.1f} outside the world view",
                     s.actorsSeen / f, s.actorsDistance / f, s.actorsOccluded / f, s.actorsOtherPass / f),
-        fmt::format("Entity render queue/frame: {:.1f} full draws, switched to shadow-only {:.1f} by distance + {:.1f} behind camera + {:.1f} by occlusion",
-                    s.queueSeen / f, s.queueDistance / f, s.queueBehindCamera / f, s.queueOccluded / f),
+        fmt::format("Entity render queue/frame: {:.1f} full draws, switched to shadow-only {:.1f} by distance + {:.1f} behind camera + {:.1f} by occlusion + {:.1f} by cap",
+                    s.queueSeen / f, s.queueDistance / f, s.queueBehindCamera / f, s.queueOccluded / f,
+                    s.queueCapped / f),
         fmt::format("Preparation skipped/frame: {:.1f} (in darkness {:.1f}) | game's own shadow-only entries/frame: {:.1f} | skip hook: {}",
                     s.batchSkipped / f, s.queueSkyDark / f, s.nativeShadowEntries / f,
                     batchSkipHookStatus() + (arkeShadersActive() ? " (paused: Arke shaders on)" : "")
@@ -581,6 +590,9 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
+        fmt::format("Terrain queue/frame: {:.1f} chunks (skipped {:.1f} vertical + {:.1f} distance) | hook: {}",
+                    s.terrainChunksTotal / f, s.terrainSkippedVertical / f, s.terrainSkippedDistance / f,
+                    terrainQueueHookStatus()),
         fmt::format("Cost {:.3f} ms/frame ({:.0f} cell tests, {:.0f} world lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
                     s.checkNs / 1e6 / f, s.rayLookups / f, s.worldLookups / f, s.budgetExhausted, avgDrawUs),
         fmt::format("Frame {:.2f} ms = game update {:.2f} ms (world view {:.2f}, entity queue {:.2f}, rest {:.2f}) + {:.2f} ms outside update | queue carried over {:.1f}/frame",
