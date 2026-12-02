@@ -1078,6 +1078,8 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(!oldCfg.particleCulling.disableAll);
     CHECK(!oldCfg.visuals.disableRainEffects);
     CHECK(!oldCfg.visuals.disableSky);
+    CHECK(!oldCfg.visuals.disableNameTags);
+    CHECK(!oldCfg.visuals.disableEntityEffects);
     CHECK(oldCfg.terrain.maxVerticalDelta == 0);
     CHECK(oldCfg.terrain.maxDistance == 0);
 

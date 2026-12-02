@@ -39,6 +39,7 @@ struct Counters {
     Counter rdRenderThreadUs, rdWaitUs, rdSamples;
     Counter actorDrawNs, actorDrawCount, checkNs;
     Counter batchSkipped, nativeShadowEntries, queueSkyDark;
+    Counter nameTagsCulled;
     Counter terrainChunksTotal, terrainSkippedVertical, terrainSkippedDistance;
 };
 
@@ -68,6 +69,7 @@ struct StatsSnapshot {
     double rdGpuMs = -1, rdTargetMs = -1;
     std::uint64_t actorDrawNs = 0, actorDrawCount = 0, checkNs = 0;
     std::uint64_t batchSkipped = 0, nativeShadowEntries = 0, queueSkyDark = 0;
+    std::uint64_t nameTagsCulled = 0;
     std::uint64_t terrainChunksTotal = 0, terrainSkippedVertical = 0, terrainSkippedDistance = 0;
 };
 
@@ -98,6 +100,7 @@ struct Runtime {
     // Vibrant Visuals is on: every queued actor also feeds the shadow maps (the game does not mark
     // shadow-only entries itself), so culled actors must stay in the batch for their shadows.
     std::atomic<bool> vibrantVisuals{false};
+    std::atomic<int> frustumPlanes{0};
     std::atomic<int> inFlight{0};
     std::atomic<FramePhase> phase{FramePhase::Other};
     std::atomic<std::uint32_t> phaseThread{0}; // Win32 id of the thread that sets `phase`

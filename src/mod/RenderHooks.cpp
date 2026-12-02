@@ -14,9 +14,12 @@
 #include <mc/client/renderer/blockactor/BlockActorRenderDispatcher.h>
 #include <mc/client/renderer/game/LevelRenderPreRenderUpdateParameters.h>
 #include <mc/client/renderer/game/LevelRendererCamera.h>
+#include <mc/client/renderer/game/LevelRendererPlayer.h>
+#include <mc/deps/core/math/Color.h>
 #include <mc/deps/minecraft_renderer/game/ShadowContext.h>
 #include <mc/deps/core/math/Vec2.h>
 #include <mc/deps/minecraft_renderer/framebuilder/dragon/RenderMetadata.h>
+#include <mc/deps/minecraft_renderer/objects/NameTagRenderObject.h>
 #include <mc/deps/core/math/Vec3.h>
 #include <mc/world/actor/Actor.h>
 #include <mc/world/actor/ActorType.h>
@@ -53,24 +56,29 @@ thread_local bool tInsideActorDraw = false;
 // threads). Published as one snapshot; it expires when no world pass ran in the last two frames.
 struct CameraSnapshot {
     Vec3d eye;
+    CameraFrustum frustum{};
     std::uint64_t frame = 0;
     bool valid = false;
 };
 struct SharedCamera {
     std::mutex mutex;
     CameraSnapshot value;
-    void publish(Vec3d const& eye, std::uint64_t frame) {
+    void publish(Vec3d const& eye, CameraFrustum const& frustum, std::uint64_t frame) {
         std::lock_guard lock(mutex);
-        value = {eye, frame, true};
+        value = {eye, frustum, frame, true};
     }
     void invalidate() {
         std::lock_guard lock(mutex);
         value.valid = false;
     }
-    std::optional<Vec3d> current(std::uint64_t frame) {
+    std::optional<CameraSnapshot> currentSnapshot(std::uint64_t frame) {
         std::lock_guard lock(mutex);
         if (!value.valid || frame > value.frame + 2) return std::nullopt;
-        return value.eye;
+        return value;
+    }
+    std::optional<Vec3d> current(std::uint64_t frame) {
+        if (auto snap = currentSnapshot(frame)) return snap->eye;
+        return std::nullopt;
     }
 } gCamera;
 
@@ -94,14 +102,16 @@ CameraFrustum buildCameraFrustum(LevelRendererCamera const& camera, Vec3d const&
     auto const& f = cam.mForward.get();
     auto const& r = cam.mRight.get();
     auto const& u = cam.mUp.get();
-    auto const& p = cam.mPosition.get();
-    double const dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
+    auto const& cp = camera.mCameraPos.get();
+    double const dx = cp.x - eye.x, dy = cp.y - eye.y, dz = cp.z - eye.z;
     bool const posAligned = std::isfinite(dx) && std::isfinite(dy) && std::isfinite(dz)
                             && (dx * dx + dy * dy + dz * dz) <= 4.0;
-    if (posAligned) {
-        return CameraFrustum::build({f.x, f.y, f.z}, {r.x, r.y, r.z}, {u.x, u.y, u.z}, cam.mFov, cam.mAspectRatio);
-    }
-    return CameraFrustum::behindOnly({f.x, f.y, f.z});
+    CameraFrustum out = posAligned
+                            ? CameraFrustum::build({f.x, f.y, f.z}, {r.x, r.y, r.z}, {u.x, u.y, u.z}, cam.mFov,
+                                                   cam.mAspectRatio)
+                            : CameraFrustum::behindOnly({f.x, f.y, f.z});
+    runtime().frustumPlanes.store(out.planeCount, std::memory_order_relaxed);
+    return out;
 }
 
 Settings const* activeSettings() {
@@ -457,32 +467,39 @@ LL_TYPE_INSTANCE_HOOK(
             counters.particlesCulled.add();
             return;
         }
-        if (settings->config.particleCulling.maxDistance > 0) {
-        if (auto const eye = gCamera.current(runtime().frame.load(std::memory_order_relaxed))) {
-            auto& counters = runtime().counters;
-            counters.particlesSeen.add();
-            // The emitter's AABB covers its live particles; the origin is the fallback.
-            auto const& bounds = mAABB.get();
-            auto const& p = mEmitterWorldPosition.get();
-            auto finite = [](Vec3 const& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
-            bool const knownOrigin = finite(p) && !(p.x == 0 && p.y == 0 && p.z == 0);
-            bool const knownBounds = finite(bounds.min) && finite(bounds.max) && bounds.max.x >= bounds.min.x &&
-                                     bounds.max.y >= bounds.min.y && bounds.max.z >= bounds.min.z &&
-                                     !(bounds.min.x == 0 && bounds.min.y == 0 && bounds.min.z == 0 &&
-                                       bounds.max.x == 0 && bounds.max.y == 0 && bounds.max.z == 0);
-            std::optional<double> distSq;
-            if (knownBounds) {
-                Box const box{{bounds.min.x, bounds.min.y, bounds.min.z}, {bounds.max.x, bounds.max.y, bounds.max.z}};
-                distSq = distanceSq(*eye, box);
-                if (knownOrigin) distSq = std::min(*distSq, distanceSq(*eye, Vec3d{p.x, p.y, p.z}));
-            } else if (knownOrigin) {
-                distSq = distanceSq(*eye, Vec3d{p.x, p.y, p.z});
+        bool const wantDist = settings->config.particleCulling.maxDistance > 0;
+        bool const wantFrustum = settings->config.entityCulling.cullBehindCamera;
+        if (wantDist || wantFrustum) {
+            if (auto const snap = gCamera.currentSnapshot(runtime().frame.load(std::memory_order_relaxed))) {
+                auto& counters = runtime().counters;
+                counters.particlesSeen.add();
+                // The emitter's AABB covers its live particles; the origin is the fallback.
+                auto const& bounds = mAABB.get();
+                auto const& p = mEmitterWorldPosition.get();
+                auto finite = [](Vec3 const& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+                bool const knownOrigin = finite(p) && !(p.x == 0 && p.y == 0 && p.z == 0);
+                bool const knownBounds = finite(bounds.min) && finite(bounds.max) && bounds.max.x >= bounds.min.x &&
+                                         bounds.max.y >= bounds.min.y && bounds.max.z >= bounds.min.z &&
+                                         !(bounds.min.x == 0 && bounds.min.y == 0 && bounds.min.z == 0 &&
+                                           bounds.max.x == 0 && bounds.max.y == 0 && bounds.max.z == 0);
+                std::optional<double> distSq;
+                if (knownBounds) {
+                    Box const box{{bounds.min.x, bounds.min.y, bounds.min.z}, {bounds.max.x, bounds.max.y, bounds.max.z}};
+                    if (wantFrustum && snap->frustum.planeCount > 0
+                        && isBoxOutsideFrustum(snap->eye, snap->frustum, box, 1.5)) {
+                        counters.particlesCulled.add();
+                        return;
+                    }
+                    distSq = distanceSq(snap->eye, box);
+                    if (knownOrigin) distSq = std::min(*distSq, distanceSq(snap->eye, Vec3d{p.x, p.y, p.z}));
+                } else if (knownOrigin) {
+                    distSq = distanceSq(snap->eye, Vec3d{p.x, p.y, p.z});
+                }
+                if (wantDist && distSq && beyond(*distSq, settings->config.particleCulling.maxDistance)) {
+                    counters.particlesCulled.add();
+                    return;
+                }
             }
-            if (distSq && beyond(*distSq, settings->config.particleCulling.maxDistance)) {
-                counters.particlesCulled.add();
-                return;
-            }
-        }
         }
     }
     origin(renderData, alpha);
@@ -731,11 +748,12 @@ LL_TYPE_INSTANCE_HOOK(
     } restore{previous};
     if (auto const eye = cameraOf(context)) {
         auto const frame = runtime().frame.load(std::memory_order_relaxed);
-        gCamera.publish(*eye, frame);
         if (onGameThread()) {
-            gFrustum = buildCameraFrustum(*this, *eye);
+            CameraFrustum const frustum = buildCameraFrustum(*this, *eye);
+            gFrustum = frustum;
             gFrustumEye = *eye;
             gFrustumFrame = frame;
+            gCamera.publish(*eye, frustum, frame);
         }
     }
     auto const started = Clock::now();
@@ -783,6 +801,49 @@ LL_TYPE_INSTANCE_HOOK(
     origin(screenContext, renderObj, sceneDirectionalLightRenderData);
 }
 
+LL_TYPE_INSTANCE_HOOK(
+    NameTagExtractHook,
+    ll::memory::HookPriority::Normal,
+    ActorRenderDispatcher,
+    &ActorRenderDispatcher::extractRenderTextObjects,
+    std::vector<NameTagRenderObject>,
+    Font&              font,
+    Tessellator&       tessellator,
+    Actor&             actor,
+    std::string const& str,
+    Vec3               camTargetPos,
+    float              a,
+    mce::Color         color
+) {
+    InFlight guard;
+    if (auto const* settings = activeSettings()) {
+        if (settings->config.visuals.disableNameTags) {
+            runtime().counters.nameTagsCulled.add();
+            return {};
+        }
+        if (settings->config.entityCulling.enabled && onGameThread() && gQueueSwitched.contains(&actor)) {
+            runtime().counters.nameTagsCulled.add();
+            return {};
+        }
+    }
+    return origin(font, tessellator, actor, str, camTargetPos, a, color);
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    EntityEffectsHook,
+    ll::memory::HookPriority::Normal,
+    LevelRendererPlayer,
+    &LevelRendererPlayer::$renderEntityEffects,
+    void,
+    BaseActorRenderContext& renderContext
+) {
+    InFlight guard;
+    if (auto const* settings = activeSettings(); settings && settings->config.visuals.disableEntityEffects) {
+        return;
+    }
+    origin(renderContext);
+}
+
 } // namespace
 
 bool installRenderHooks() {
@@ -795,7 +856,11 @@ bool installRenderHooks() {
     bool const particles = install<ParticleExtractHook>(ok);
     bool const rain = install<RainUpdateHook>(ok);
     bool const sky = install<SkyRenderHook>(ok);
+    bool const nameTags = install<NameTagExtractHook>(ok);
+    bool const entityEffects = install<EntityEffectsHook>(ok);
     if (ok) return true;
+    if (entityEffects) EntityEffectsHook::unhook();
+    if (nameTags) NameTagExtractHook::unhook();
     if (sky) SkyRenderHook::unhook();
     if (rain) RainUpdateHook::unhook();
     if (particles) ParticleExtractHook::unhook();
@@ -808,7 +873,9 @@ bool installRenderHooks() {
 }
 
 bool uninstallRenderHooks() {
-    bool ok = SkyRenderHook::unhook();
+    bool ok = EntityEffectsHook::unhook();
+    ok = NameTagExtractHook::unhook() && ok;
+    ok = SkyRenderHook::unhook() && ok;
     ok = RainUpdateHook::unhook() && ok;
     ok = ParticleExtractHook::unhook() && ok;
     ok = BlockActorDrawHook::unhook() && ok;
@@ -819,6 +886,7 @@ bool uninstallRenderHooks() {
     gCamera.invalidate();
     gFrustum = {};
     gFrustumFrame = 0;
+    runtime().frustumPlanes.store(0, std::memory_order_relaxed);
     return ok;
 }
 

@@ -52,6 +52,10 @@ struct VisualsConfig {
     bool disableRainEffects = false;
     // Off by default: skips sky rendering in LevelRendererCamera::renderSky.
     bool disableSky = false;
+    // Off by default: skips entity name tag text extraction in ActorRenderDispatcher::extractRenderTextObjects.
+    bool disableNameTags = false;
+    // Off by default: skips entity effects pass in LevelRendererPlayer::$renderEntityEffects.
+    bool disableEntityEffects = false;
 };
 
 struct TerrainConfig {

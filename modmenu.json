@@ -232,6 +232,28 @@
                   "en_US": "Disable sky rendering",
                   "ja_JP": "空の描画を省く"
                 }
+              },
+              {
+                "key": "visuals.disableNameTags",
+                "label": {
+                  "en_US": "Disable entity name tags",
+                  "ja_JP": "エンティティのネームタグ描画を省く"
+                },
+                "description": {
+                  "en_US": "Helps in crowded multiplayer lobbies with many floating labels",
+                  "ja_JP": "マルチのロビーなどネームタグが多い場面で効きます"
+                }
+              },
+              {
+                "key": "visuals.disableEntityEffects",
+                "label": {
+                  "en_US": "Disable entity effects (fire / glow pass)",
+                  "ja_JP": "エンティティの炎・エフェクト描画パスを省く"
+                },
+                "description": {
+                  "en_US": "Skips the extra entity effects render pass (e.g. fire overlays)",
+                  "ja_JP": "炎上などの追加エフェクト描画パスを省きます"
+                }
               }
             ]
           },

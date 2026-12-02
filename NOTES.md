@@ -360,3 +360,15 @@
 - 検証: `strontium_tests` 196 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし、SHA-256 `214692B07A5F95EC723CA56218F9BA43142333138DB202D3632C2D7B9D63C9EC`）。
 - 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-151447`）。SHA-256 一致: `Strontium.dll` `214692B07A5F95EC723CA56218F9BA43142333138DB202D3632C2D7B9D63C9EC`、`modmenu.json` `B4970E6FC5F029CFADD482CB678A6425FC721ADE8E407910C62683E0A73FAED7`。既存 `config.json` は保持。実機確認は未実施。
 - 補足: `ModMenuBE.dll`（v0.2.1）は内部に `en_US` / `zh_TW` のみ保持しており `ja_JP` 非対応のため、`Strontium/modmenu.json` に `ja_JP` があっても ModMenuBE 側では `en_US` にフォールバックすることを確認。
+
+### 2026-12-02 パーティクル視錐台カリング・ネームタグ抽出スキップ・エンティティエフェクト省略
+
+- 実機確認（`eaa4c2c`、`maxVisibleEntities: 0` に戻した後）: 正面 57 体で誤カリング 0 体・判定コスト 0.023 ms/frame・ベンチ −0.5%（誤差）。上向き（画面外）で FPS 倍増（ユーザー体感）。
+- 実装（すべて SDK 正式メンバー・`MCAPI` のみ、未公開 RVA 追加なし）:
+  1. `buildCameraFrustum()` の位置整合チェックを `camera.mCameraPos` 基準へ修正し、カメラ相対座標 `(0,0,0)` でも 5 平面視錐台が確実に有効になるよう改善（`.stro stats` に `5p`/`1p` を表示）。
+  2. `ParticleExtractHook`: `SharedCamera` 経由で `CameraFrustum` をスナップショット共有し、画面外のパーティクルエミッター AABB（マージン 1.5 ブロック）を `$extractForRendering` 前にスキップ（画質劣化ゼロ）。
+  3. `NameTagExtractHook`（`ActorRenderDispatcher::extractRenderTextObjects`）: カリング済みアクター（ゲームスレッド上）のネームタグ抽出を自動スキップ。任意設定 `visuals.disableNameTags`（既定 `false`）で全ネームタグ抽出をスキップ。
+  4. `EntityEffectsHook`（`LevelRendererPlayer::$renderEntityEffects`）: 任意設定 `visuals.disableEntityEffects`（既定 `false`）で追加エフェクトパスをスキップ。
+- GPT-6 Luna 初見レビュー反映: High なし。Medium（`WorldPassHook` の非ゲームスレッド呼び出しで共有視錐台を空で上書きしないよう `onGameThread()` でのみ `publish`）および Low（`modmenu.json` の `disableEntityEffects` に説明文追加）を反映。
+- 検証: `strontium_tests` 198 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
+- 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-182341`）。SHA-256 一致: `Strontium.dll` `69D4D85BFCDF0C82BD5B220171B53A327296FEF462F7EC99D6E63E6FC45FE3EE`、`modmenu.json` `16D1576D8731FA7DBC771A4C78EAC07625D361EDA9A5AB54B0F3E2EDD23CC899`。既存 `config.json` は保持。実機確認は未実施。
