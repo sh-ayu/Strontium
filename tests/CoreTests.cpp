@@ -1151,6 +1151,17 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(isBoxOutsideFrustum(eye, fallback, {{-1, 63, -4}, {1, 65, -1}}));
     auto const wideFallback = CameraFrustum::build({0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 170.0, 16.0 / 9.0);
     CHECK(wideFallback.planeCount == 1);
+    CHECK(wideFallback.failReason == 5);
+    auto const tooWideFov = CameraFrustum::build({0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 155.0, 16.0 / 9.0);
+    CHECK(tooWideFov.planeCount == 1);
+    CHECK(tooWideFov.failReason == 6);
+    // buildFromTan (projection matrix path): 1/tanH, 1/tanV for 70 deg 16:9
+    double const tanV70 = std::tan(35.0 * 3.14159265358979323846 / 180.0);
+    auto const projFrustum = CameraFrustum::buildFromTan({0, 0, 1}, {1, 0, 0}, {0, 1, 0}, tanV70 * (16.0 / 9.0), tanV70);
+    CHECK(projFrustum.planeCount == 5);
+    CHECK(projFrustum.failReason == 0);
+    CHECK(isBoxOutsideFrustum(eye, projFrustum, {{40, 63, 10}, {42, 65, 12}}));
+    CHECK(!isBoxOutsideFrustum(eye, projFrustum, {{10, 63, 10}, {12, 65, 12}}));
 }
 
 } // namespace

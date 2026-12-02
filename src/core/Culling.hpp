@@ -76,9 +76,10 @@ inline bool isBoxBehindCamera(Vec3d const& eye, Vec3d const& forward, Box const&
 struct CameraFrustum {
     Vec3d planes[5]{};
     int planeCount = 0;
+    int failReason = 0; // 0 = 5p ok, 1 = pos, 2 = fwd, 3 = basis, 4 = ortho, 5 = fov/proj, 6 = wide
 
-    static CameraFrustum build(Vec3d const& forward, Vec3d const& right, Vec3d const& up, double fovValue,
-                               double aspectRatio, double extraHalfAngleRad = 0.14) noexcept {
+    static CameraFrustum buildFromTan(Vec3d const& forward, Vec3d const& right, Vec3d const& up, double tanH,
+                                      double tanV, double extraHalfAngleRad = 0.14) noexcept {
         CameraFrustum out;
         auto finiteVec = [](Vec3d const& v) noexcept {
             return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -96,18 +97,59 @@ struct CameraFrustum {
             return Vec3d{v.x * inv, v.y * inv, v.z * inv};
         };
 
-        if (!unitLike(forward)) return out;
+        if (!unitLike(forward)) {
+            out.failReason = 2;
+            return out;
+        }
         Vec3d const f = normalize(forward);
         out.planes[0] = f;
         out.planeCount = 1;
 
-        if (!unitLike(right) || !unitLike(up)) return out;
+        if (!unitLike(right) || !unitLike(up)) {
+            out.failReason = 3;
+            return out;
+        }
         Vec3d const r = normalize(right);
         Vec3d const u = normalize(up);
-        if (std::abs(dot3(f, r)) > 0.02 || std::abs(dot3(f, u)) > 0.02 || std::abs(dot3(r, u)) > 0.02) return out;
-        if (!std::isfinite(aspectRatio) || aspectRatio < 0.3 || aspectRatio > 6.0) return out;
-        if (!std::isfinite(fovValue) || !std::isfinite(extraHalfAngleRad) || extraHalfAngleRad < 0.0) return out;
+        if (std::abs(dot3(f, r)) > 0.02 || std::abs(dot3(f, u)) > 0.02 || std::abs(dot3(r, u)) > 0.02) {
+            out.failReason = 4;
+            return out;
+        }
+        if (!std::isfinite(tanH) || !std::isfinite(tanV) || tanH <= 0.05 || tanV <= 0.05 || tanH > 12.0 || tanV > 12.0
+            || !std::isfinite(extraHalfAngleRad) || extraHalfAngleRad < 0.0) {
+            out.failReason = 5;
+            return out;
+        }
+        double const halfH = std::atan(tanH) + extraHalfAngleRad;
+        double const halfV = std::atan(tanV) + extraHalfAngleRad;
+        if (halfH >= 1.48 || halfV >= 1.43) {
+            out.failReason = 6;
+            return out;
+        }
+        double const safeTanH = std::tan(halfH);
+        double const safeTanV = std::tan(halfV);
+        if (!std::isfinite(safeTanH) || !std::isfinite(safeTanV) || safeTanH <= 0.0 || safeTanV <= 0.0
+            || safeTanH > 12.0 || safeTanV > 12.0) {
+            out.failReason = 6;
+            return out;
+        }
 
+        out.planes[1] = normalize({f.x * safeTanH + r.x, f.y * safeTanH + r.y, f.z * safeTanH + r.z});
+        out.planes[2] = normalize({f.x * safeTanH - r.x, f.y * safeTanH - r.y, f.z * safeTanH - r.z});
+        out.planes[3] = normalize({f.x * safeTanV + u.x, f.y * safeTanV + u.y, f.z * safeTanV + u.z});
+        out.planes[4] = normalize({f.x * safeTanV - u.x, f.y * safeTanV - u.y, f.z * safeTanV - u.z});
+        out.planeCount = 5;
+        out.failReason = 0;
+        return out;
+    }
+
+    static CameraFrustum build(Vec3d const& forward, Vec3d const& right, Vec3d const& up, double fovValue,
+                               double aspectRatio, double extraHalfAngleRad = 0.14) noexcept {
+        if (!std::isfinite(aspectRatio) || aspectRatio < 0.3 || aspectRatio > 6.0 || !std::isfinite(fovValue)) {
+            auto out = behindOnly(forward);
+            if (out.planeCount == 1) out.failReason = 5;
+            return out;
+        }
         constexpr double kPi = 3.14159265358979323846;
         double fovRad = 0.0;
         if (fovValue >= 20.0 && fovValue <= 160.0) {
@@ -115,30 +157,36 @@ struct CameraFrustum {
         } else if (fovValue >= 0.35 && fovValue <= 2.8) {
             fovRad = fovValue;
         } else {
+            auto out = behindOnly(forward);
+            if (out.planeCount == 1) out.failReason = 5;
             return out;
         }
-        double const halfV = fovRad * 0.5 + extraHalfAngleRad;
-        if (halfV >= 1.43) return out; // ~82 deg half-angle: too wide for safe side clipping
+        double const halfV = fovRad * 0.5;
+        if (halfV >= 1.43) {
+            auto out = behindOnly(forward);
+            if (out.planeCount == 1) out.failReason = 6;
+            return out;
+        }
         double const tanV = std::tan(halfV);
         double const tanH = tanV * aspectRatio;
-        if (!std::isfinite(tanV) || !std::isfinite(tanH) || tanV <= 0.0 || tanH <= 0.0 || tanH > 12.0) return out;
-
-        out.planes[1] = normalize({f.x * tanH + r.x, f.y * tanH + r.y, f.z * tanH + r.z});
-        out.planes[2] = normalize({f.x * tanH - r.x, f.y * tanH - r.y, f.z * tanH - r.z});
-        out.planes[3] = normalize({f.x * tanV + u.x, f.y * tanV + u.y, f.z * tanV + u.z});
-        out.planes[4] = normalize({f.x * tanV - u.x, f.y * tanV - u.y, f.z * tanV - u.z});
-        out.planeCount = 5;
-        return out;
+        return buildFromTan(forward, right, up, tanH, tanV, extraHalfAngleRad);
     }
 
-    static CameraFrustum behindOnly(Vec3d const& forward) noexcept {
+    static CameraFrustum behindOnly(Vec3d const& forward, int reason = 1) noexcept {
         CameraFrustum out;
-        if (!std::isfinite(forward.x) || !std::isfinite(forward.y) || !std::isfinite(forward.z)) return out;
+        if (!std::isfinite(forward.x) || !std::isfinite(forward.y) || !std::isfinite(forward.z)) {
+            out.failReason = 2;
+            return out;
+        }
         double const l2 = forward.x * forward.x + forward.y * forward.y + forward.z * forward.z;
-        if (l2 < 0.9 || l2 > 1.1) return out;
+        if (l2 < 0.9 || l2 > 1.1) {
+            out.failReason = 2;
+            return out;
+        }
         double const inv = 1.0 / std::sqrt(l2);
         out.planes[0] = {forward.x * inv, forward.y * inv, forward.z * inv};
         out.planeCount = 1;
+        out.failReason = reason;
         return out;
     }
 };

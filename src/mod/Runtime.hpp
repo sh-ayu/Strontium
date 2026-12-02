@@ -101,6 +101,7 @@ struct Runtime {
     // shadow-only entries itself), so culled actors must stay in the batch for their shadows.
     std::atomic<bool> vibrantVisuals{false};
     std::atomic<int> frustumPlanes{0};
+    std::atomic<int> frustumFailReason{0};
     std::atomic<int> inFlight{0};
     std::atomic<FramePhase> phase{FramePhase::Other};
     std::atomic<std::uint32_t> phaseThread{0}; // Win32 id of the thread that sets `phase`

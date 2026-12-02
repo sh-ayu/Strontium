@@ -102,15 +102,53 @@ CameraFrustum buildCameraFrustum(LevelRendererCamera const& camera, Vec3d const&
     auto const& f = cam.mForward.get();
     auto const& r = cam.mRight.get();
     auto const& u = cam.mUp.get();
+    Vec3d forward{f.x, f.y, f.z};
+    Vec3d right{r.x, r.y, r.z};
+    Vec3d up{u.x, u.y, u.z};
+    // Fall back to inverse view matrix basis columns if mRight/mUp are unpopulated.
+    auto lenSq = [](Vec3d const& v) noexcept { return v.x * v.x + v.y * v.y + v.z * v.z; };
+    if (lenSq(right) < 0.5 || lenSq(up) < 0.5) {
+        auto const& invV = cam.mInverseViewMatrix.get();
+        right = {invV[0].x, invV[0].y, invV[0].z};
+        up = {invV[1].x, invV[1].y, invV[1].z};
+    }
+
     auto const& cp = camera.mCameraPos.get();
     double const dx = cp.x - eye.x, dy = cp.y - eye.y, dz = cp.z - eye.z;
     bool const posAligned = std::isfinite(dx) && std::isfinite(dy) && std::isfinite(dz)
                             && (dx * dx + dy * dy + dz * dz) <= 4.0;
-    CameraFrustum out = posAligned
-                            ? CameraFrustum::build({f.x, f.y, f.z}, {r.x, r.y, r.z}, {u.x, u.y, u.z}, cam.mFov,
-                                                   cam.mAspectRatio)
-                            : CameraFrustum::behindOnly({f.x, f.y, f.z});
+    CameraFrustum out{};
+    if (!posAligned) {
+        out = CameraFrustum::behindOnly(forward, 1);
+    } else {
+        // Prefer the active perspective projection matrix (P[0][0] = 1/tanH, P[1][1] = 1/tanV),
+        // which stays accurate even when mFov/mAspectRatio are unset or during sprint FOV changes.
+        bool builtFromProj = false;
+        auto const& projStack = cam.projectionMatrixStack.get().stack.get();
+        if (!projStack.empty()) {
+            auto const& p = projStack.back()._m.get();
+            double const p00 = std::abs(static_cast<double>(p[0][0]));
+            double const p11 = std::abs(static_cast<double>(p[1][1]));
+            double const p33 = std::abs(static_cast<double>(p[3][3]));
+            double const p23 = std::abs(static_cast<double>(p[2][3]));
+            double const p32 = std::abs(static_cast<double>(p[3][2]));
+            double const skew01 = std::abs(static_cast<double>(p[0][1]));
+            double const skew10 = std::abs(static_cast<double>(p[1][0]));
+            bool const isPerspective = std::isfinite(p33) && p33 < 1e-4
+                                       && ((std::isfinite(p23) && std::abs(p23 - 1.0) < 1e-3)
+                                           || (std::isfinite(p32) && std::abs(p32 - 1.0) < 1e-3));
+            if (isPerspective && std::isfinite(p00) && std::isfinite(p11) && p00 >= 0.1 && p00 <= 10.0 && p11 >= 0.1
+                && p11 <= 10.0 && skew01 < 1e-4 && skew10 < 1e-4) {
+                out = CameraFrustum::buildFromTan(forward, right, up, 1.0 / p00, 1.0 / p11);
+                builtFromProj = out.planeCount == 5;
+            }
+        }
+        if (!builtFromProj) {
+            out = CameraFrustum::build(forward, right, up, cam.mFov, cam.mAspectRatio);
+        }
+    }
     runtime().frustumPlanes.store(out.planeCount, std::memory_order_relaxed);
+    runtime().frustumFailReason.store(out.failReason, std::memory_order_relaxed);
     return out;
 }
 

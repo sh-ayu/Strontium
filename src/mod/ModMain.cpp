@@ -583,10 +583,13 @@ std::vector<std::string> Mod::statsText() {
                     runtime().bypass.load() ? " (benchmark OFF phase)" : ""),
         fmt::format("Entities/frame: {:.1f} drawn-checked, culled {:.1f} by distance + {:.1f} by occlusion, {:.1f} outside the world view",
                     s.actorsSeen / f, s.actorsDistance / f, s.actorsOccluded / f, s.actorsOtherPass / f),
-        fmt::format("Entity render queue/frame: {:.1f} full draws, switched to shadow-only {:.1f} by distance + {:.1f} off-screen ({}p) + {:.1f} by occlusion + {:.1f} by cap | nametags skipped {:.1f}",
+        fmt::format("Entity render queue/frame: {:.1f} full draws, switched to shadow-only {:.1f} by distance + {:.1f} off-screen ({}p{}) + {:.1f} by occlusion + {:.1f} by cap | nametags skipped {:.1f}",
                     s.queueSeen / f, s.queueDistance / f, s.queueBehindCamera / f,
-                    runtime().frustumPlanes.load(std::memory_order_relaxed), s.queueOccluded / f,
-                    s.queueCapped / f, s.nameTagsCulled / f),
+                    runtime().frustumPlanes.load(std::memory_order_relaxed),
+                    runtime().frustumPlanes.load(std::memory_order_relaxed) == 5
+                        ? std::string()
+                        : fmt::format(":r={}", runtime().frustumFailReason.load(std::memory_order_relaxed)),
+                    s.queueOccluded / f, s.queueCapped / f, s.nameTagsCulled / f),
         fmt::format("Preparation skipped/frame: {:.1f} (in darkness {:.1f}) | game's own shadow-only entries/frame: {:.1f} | skip hook: {}",
                     s.batchSkipped / f, s.queueSkyDark / f, s.nativeShadowEntries / f,
                     batchSkipHookStatus() + (arkeShadersActive() ? " (paused: Arke shaders on)" : "")

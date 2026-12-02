@@ -381,3 +381,16 @@
 - GPT-6 Luna 初見レビュー反映: High なし。Medium（`TerrainLayerLOD` の SDK 型明示使用へ更新・`enum class TerrainLayerLOD : uchar` を一次確認）と Low（`modmenu.json` の境界表現調整）を反映。
 - 検証: `strontium_tests` 210 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
 - 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-190453`）。SHA-256 一致: `Strontium.dll` `E9CE2D8A406AAE2ABD96D539DBB1D03FF61CBA4912A6590C10BF2E73BBD5B1A7`、`modmenu.json` `FE29A0E050F85052FE0D1A4F70A65FA372CCAADE926425DE10D2F5B07FB17557`。既存 `config.json` は保持。実機確認は未実施。
+
+### 2026-12-02 平地実測結果と射影行列ベースの 5 平面視錐台構築
+
+- 実機結果（`1a54d8f`、`maxBelowDepth: 24`、`foliageDistance: 64`、`maxDistance: 96`）:
+  - `.stro stats`: 187 FPS（5.35 ms、`level pre-render 0.58 ms`）。地形キュー 1,103.0 チャンク中、地下 831.0 + 距離 200.0 + 草花レイヤー 117.0 をスキップ。
+  - `.stro bench 30`: OFF 148.9 FPS (1% low 104.3, 6.71 ms) / ON 179.0 FPS (1% low 107.0, 5.59 ms)、**+20.2%**（ラウンド別 `+22.0 / +20.0 / +17.9 / +19.1 / +24.3 / +17.8`、外れ値なし）。
+  - 発見: `.stro stats` に `off-screen (1p)` と出ており、5 平面視錐台が `1p`（背後のみ）へフォールバックしていた。
+- 実装:
+  - `src/core/Culling.hpp`: `CameraFrustum::buildFromTan()` と診断コード `failReason`（0=5p ok, 1=pos, 2=fwd, 3=basis, 4=ortho, 5=fov/proj, 6=wide）を追加。
+  - `src/mod/RenderHooks.cpp`: `buildCameraFrustum()` で `mWorldSpaceCamera.projectionMatrixStack` の透視射影行列（`P[0][0] = 1/tanH`, `P[1][1] = 1/tanV`、正射影除外チェック付き）を優先利用し、`mRight`/`mUp` 未設定時は `mInverseViewMatrix` 基底へフォールバック。`.stro stats` に `5p` または `1p:r=N` を表示。
+- GPT-6 Luna 初見レビュー反映: High なし。Medium（対角型の正射影行列を弾く `P[3][3] == 0` かつ `|P[2][3]| == 1` または `|P[3][2]| == 1` チェック追加）を反映。
+- 検証: `strontium_tests` 217 チェック、失敗 0。`Strontium.dll` リリースビルド成功（警告なし）。
+- 配置: `Minecraft.Windows.exe` 停止確認後、`マイ1.26.60.05インスタンス` へ配置完了（バックアップ `mod-backups\Strontium-20261202-191941`）。SHA-256 一致: `Strontium.dll` `D5C0897CB91A5E5CBC4E328190D3495372BC298636A10062DC122D4631481942`。既存 `config.json` は保持。実機確認は未実施。
