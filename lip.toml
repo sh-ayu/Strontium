@@ -1,6 +1,6 @@
 format = 4
 id = "github.com/sh-ayu/Strontium"
-version = "1.0.0"
+version = "1.0.1"
 
 [info]
 name = "Strontium"
@@ -14,7 +14,7 @@ platform = "win-x64"
 preserve = ["mods/Strontium/config/"]
 
 [variants."".deps]
-"github.com/LiteLDev/LeviLamina#client" = "26.60.*"
+"github.com/LiteLDev/LeviLamina" = ">=26.60.8 <26.61.0"
 
 [[variants."".assets]]
 type = "zip"
