@@ -8,6 +8,7 @@
 #include "mod/SamplingProfiler.hpp"
 #include "mod/SymbolMap.hpp"
 #include "mod/UiListenerProfile.hpp"
+#include "mod/LLCompat.h"
 
 #include <ll/api/memory/Hook.h>
 #include <ll/api/mod/NativeMod.h>
@@ -37,6 +38,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+using llcompat::raw;
 
 namespace sr {
 
@@ -636,11 +639,11 @@ bool Mod::handlePacket(Packet const& packet) {
     ParsedCommand command;
     switch (packet.getId()) {
     case MinecraftPacketIds::CommandRequest:
-        command = parseCommand(static_cast<CommandRequestPacket const&>(packet).mCommand.get());
+        command = parseCommand(raw(static_cast<CommandRequestPacket const&>(packet).mCommand));
         break;
     case MinecraftPacketIds::Text:
-        command = std::visit([](auto const& body) { return parseCommand(body.mMessage.get()); },
-                             static_cast<TextPacket const&>(packet).mBody.get());
+        command = std::visit([](auto const& body) { return parseCommand(raw(body.mMessage)); },
+                             raw(static_cast<TextPacket const&>(packet).mBody));
         break;
     default: return false;
     }

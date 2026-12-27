@@ -6,6 +6,7 @@
 #include "core/Culling.hpp"
 #include "core/Occlusion.hpp"
 #include "mod/Runtime.hpp"
+#include "mod/LLCompat.h"
 
 #include <ll/api/memory/Hook.h>
 #include <mc/client/particlesystem/particle/ParticleEmitterActual.h>
@@ -36,6 +37,8 @@
 #include <mutex>
 #include <optional>
 #include <unordered_set>
+
+using llcompat::raw;
 
 
 namespace sr {
@@ -98,22 +101,22 @@ Vec3d gFrustumEye{};
 std::uint64_t gFrustumFrame = 0;
 
 CameraFrustum buildCameraFrustum(LevelRendererCamera const& camera, Vec3d const& eye) {
-    auto const& cam = camera.mWorldSpaceCamera.get();
-    auto const& f = cam.mForward.get();
-    auto const& r = cam.mRight.get();
-    auto const& u = cam.mUp.get();
+    auto const& cam = raw(camera.mWorldSpaceCamera);
+    auto const& f = raw(cam.mForward);
+    auto const& r = raw(cam.mRight);
+    auto const& u = raw(cam.mUp);
     Vec3d forward{f.x, f.y, f.z};
     Vec3d right{r.x, r.y, r.z};
     Vec3d up{u.x, u.y, u.z};
     // Fall back to inverse view matrix basis columns if mRight/mUp are unpopulated.
     auto lenSq = [](Vec3d const& v) noexcept { return v.x * v.x + v.y * v.y + v.z * v.z; };
     if (lenSq(right) < 0.5 || lenSq(up) < 0.5) {
-        auto const& invV = cam.mInverseViewMatrix.get();
+        auto const& invV = raw(cam.mInverseViewMatrix);
         right = {invV[0].x, invV[0].y, invV[0].z};
         up = {invV[1].x, invV[1].y, invV[1].z};
     }
 
-    auto const& cp = camera.mCameraPos.get();
+    auto const& cp = raw(camera.mCameraPos);
     double const dx = cp.x - eye.x, dy = cp.y - eye.y, dz = cp.z - eye.z;
     bool const posAligned = std::isfinite(dx) && std::isfinite(dy) && std::isfinite(dz)
                             && (dx * dx + dy * dy + dz * dz) <= 4.0;
@@ -124,9 +127,9 @@ CameraFrustum buildCameraFrustum(LevelRendererCamera const& camera, Vec3d const&
         // Prefer the active perspective projection matrix (P[0][0] = 1/tanH, P[1][1] = 1/tanV),
         // which stays accurate even when mFov/mAspectRatio are unset or during sprint FOV changes.
         bool builtFromProj = false;
-        auto const& projStack = cam.projectionMatrixStack.get().stack.get();
+        auto const& projStack = raw(raw(cam.projectionMatrixStack).stack);
         if (!projStack.empty()) {
-            auto const& p = projStack.back()._m.get();
+            auto const& p = raw(projStack.back()._m);
             double const p00 = std::abs(static_cast<double>(p[0][0]));
             double const p11 = std::abs(static_cast<double>(p[1][1]));
             double const p33 = std::abs(static_cast<double>(p[3][3]));
@@ -163,7 +166,7 @@ bool onGameThread() { return runtime().gameThread.load(std::memory_order_relaxed
 
 std::optional<Vec3d> cameraOf(BaseActorRenderContext const& context) {
     if (!context.mImpl) return std::nullopt;
-    auto const& camera = context.mImpl->mCameraPosition.get();
+    auto const& camera = raw(context.mImpl->mCameraPosition);
     if (!std::isfinite(camera.x) || !std::isfinite(camera.y) || !std::isfinite(camera.z)) return std::nullopt;
     return Vec3d{camera.x, camera.y, camera.z};
 }
@@ -513,8 +516,8 @@ LL_TYPE_INSTANCE_HOOK(
                 auto& counters = runtime().counters;
                 counters.particlesSeen.add();
                 // The emitter's AABB covers its live particles; the origin is the fallback.
-                auto const& bounds = mAABB.get();
-                auto const& p = mEmitterWorldPosition.get();
+                auto const& bounds = raw(mAABB);
+                auto const& p = raw(mEmitterWorldPosition);
                 auto finite = [](Vec3 const& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
                 bool const knownOrigin = finite(p) && !(p.x == 0 && p.y == 0 && p.z == 0);
                 bool const knownBounds = finite(bounds.min) && finite(bounds.max) && bounds.max.x >= bounds.min.x &&
@@ -573,7 +576,7 @@ bool skyDark(Actor const& actor) {
                 // Sky light: sun and moon shadows. Block light: Vibrant Visuals point lights
                 // (torches, lanterns) also cast entity shadows, so a lit actor must stay.
                 auto const light = region.getBrightnessPair(BlockPos{x, y, z});
-                if (light.sky->mValue != 0 || light.block->mValue != 0) return false;
+                if (raw(light.sky).mValue != 0 || raw(light.block).mValue != 0) return false;
             }
     return true;
 }
@@ -617,7 +620,7 @@ LL_TYPE_INSTANCE_HOOK(
         // Off (or no camera yet): put back anything this hook switched, in case the queue is
         // carried over between frames, and keep watching for the game's own shadow-only entries.
         if (!gQueueLayoutBad.load(std::memory_order_relaxed)) {
-            auto& pending = mActorRenderQueue.get();
+            auto& pending = raw(mActorRenderQueue);
             if (pending.keys().size() == pending.values().size()) {
                 for (auto&& [actor, context] : pending) {
                     bool const ours = context == ShadowContext::ShadowOnly && gQueueSwitched.contains(actor.get());
@@ -638,7 +641,7 @@ LL_TYPE_INSTANCE_HOOK(
         Clock::time_point start = Clock::now();
         ~Charge() { runtime().counters.checkNs.add(nanosSince(start)); }
     } charge;
-    auto& queue = mActorRenderQueue.get();
+    auto& queue = raw(mActorRenderQueue);
     // Layout check: keys and values are parallel vectors. If they ever disagree, the SDK layout
     // does not match this game build, so queue filtering stops for the rest of the session.
     auto const& keys = queue.keys();

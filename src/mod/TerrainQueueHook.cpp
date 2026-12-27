@@ -5,9 +5,10 @@
 // queueChunk matches how the game skips unready sub-chunks (void return, no caller state).
 
 #include "core/TerrainCull.hpp"
+#include "mod/GameBuild.hpp"
 #include "mod/Runtime.hpp"
+#include "mod/LLCompat.h"
 
-#include <ll/api/Versions.h>
 #include <ll/api/memory/Hook.h>
 #include <mc/client/renderer/game/LevelRendererCamera.h>
 #include <mc/deps/minecraft_renderer/game/TerrainLayer.h>
@@ -17,6 +18,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -24,30 +26,62 @@
 #include <mutex>
 #include <string>
 
+using llcompat::raw;
+
 namespace sr {
 namespace {
 
-// Minecraft.Windows.exe 1.26.60.05 RVAs.
-constexpr std::uintptr_t kQueueChunkRva = 0x537dde0;
-constexpr std::uintptr_t kAddToQueueRva = 0x537dad0;
-constexpr std::uintptr_t kReadSharedRva = 0x537de0a;
-constexpr std::uintptr_t kReadDist2Rva = 0x537dfca;
-constexpr std::uintptr_t kReadPosRva = 0x537df9b;
+struct Build {
+    int patch; // 1.26.<patch>
+    std::uintptr_t queueChunkRva;
+    std::array<unsigned char, 42> queueChunkPrologue;
+    std::uintptr_t addToQueueRva;
+    std::array<unsigned char, 32> addToQueuePrologue; // _addToRenderChunkQueue, verifies 6th arg rci at [rsp+0xE8]
+    std::uintptr_t readSharedRva;
+    std::uintptr_t readDist2Rva;
+    std::uintptr_t readPosRva;
+};
 
-constexpr unsigned char kQueueChunkPrologue[] = {
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80,
-    0x00, 0x00, 0x00, 0x0F, 0x29, 0x7C, 0x24, 0x70, 0x0F, 0x29, 0x74, 0x24, 0x60, 0x48,
-    0x8B, 0x05, 0xBE, 0xA2, 0xF8, 0x0C, 0x48, 0x31, 0xE0, 0x48, 0x89, 0x44, 0x24, 0x58};
-// LevelRendererCamera::_addToRenderChunkQueue prologue (verifies 6th arg rci at [rsp+0xE8]).
-constexpr unsigned char kAddToQueuePrologue[] = {
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78,
-    0x48, 0x8B, 0x9C, 0x24, 0xE8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0xD1, 0xA5, 0xF8, 0x0C, 0x48};
+constexpr std::array kBuilds{
+    // 1.26.60.5
+    Build{
+        .patch = 60,
+        .queueChunkRva = 0x537dde0,
+        .queueChunkPrologue = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80,
+                               0x00, 0x00, 0x00, 0x0F, 0x29, 0x7C, 0x24, 0x70, 0x0F, 0x29, 0x74, 0x24, 0x60, 0x48,
+                               0x8B, 0x05, 0xBE, 0xA2, 0xF8, 0x0C, 0x48, 0x31, 0xE0, 0x48, 0x89, 0x44, 0x24, 0x58},
+        .addToQueueRva = 0x537dad0,
+        .addToQueuePrologue = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
+                               0xEC, 0x78, 0x48, 0x8B, 0x9C, 0x24, 0xE8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0xD1,
+                               0xA5, 0xF8, 0x0C, 0x48},
+        .readSharedRva = 0x537de0a,
+        .readDist2Rva = 0x537dfca,
+        .readPosRva = 0x537df9b,
+    },
+    // 1.26.70.3
+    Build{
+        .patch = 70,
+        .queueChunkRva = 0x5d147d0,
+        .queueChunkPrologue = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80,
+                               0x00, 0x00, 0x00, 0x0F, 0x29, 0x7C, 0x24, 0x70, 0x0F, 0x29, 0x74, 0x24, 0x60, 0x48,
+                               0x8B, 0x05, 0x8E, 0x0A, 0xBB, 0x0D, 0x48, 0x31, 0xE0, 0x48, 0x89, 0x44, 0x24, 0x58},
+        .addToQueueRva = 0x5d143c0,
+        .addToQueuePrologue = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
+                               0xEC, 0x78, 0x48, 0x8B, 0xB4, 0x24, 0xE8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0xA1,
+                               0x0E, 0xBB, 0x0D, 0x48},
+        .readSharedRva = 0x5d147fa,
+        .readDist2Rva = 0x5d149bd,
+        .readPosRva = 0x5d1498b,
+    },
+};
+
+// Field offsets the detour relies on; the same instructions in every supported build.
 // mov rbx, [r8+0x10]; test rbx, rbx (RenderChunkInstanced::mRenderChunkShared)
-constexpr unsigned char kReadSharedBytes[] = {0x49, 0x8B, 0x58, 0x10, 0x48, 0x85, 0xDB};
+constexpr std::array<unsigned char, 7> kReadSharedBytes{0x49, 0x8B, 0x58, 0x10, 0x48, 0x85, 0xDB};
 // movss xmm0, [r12] (RenderChunkInstanced::mDistanceFromCamera2)
-constexpr unsigned char kReadDist2Bytes[] = {0xF3, 0x41, 0x0F, 0x10, 0x04, 0x24};
+constexpr std::array<unsigned char, 6> kReadDist2Bytes{0xF3, 0x41, 0x0F, 0x10, 0x04, 0x24};
 // mov ecx, [rbx+0x1c]; mov r8, [rbx+0x14]; mov [rsp+0x48], r8 (RenderChunkShared BlockPos at +0x14)
-constexpr unsigned char kReadPosBytes[] = {0x8B, 0x4B, 0x1C, 0x4C, 0x8B, 0x43, 0x14, 0x4C, 0x89, 0x44, 0x24};
+constexpr std::array<unsigned char, 11> kReadPosBytes{0x8B, 0x4B, 0x1C, 0x4C, 0x8B, 0x43, 0x14, 0x4C, 0x89, 0x44, 0x24};
 
 using QueueChunkFn = void (*)(void* camera, void* collection, void const* rci, float farDistance2, float currentTime,
                               void const* baseVariation, void const* fadeVariation);
@@ -62,6 +96,7 @@ void* gAddTarget = nullptr;
 std::uint64_t gAlphaId = 0;
 std::uint64_t gAlphaSeasonsId = 0;
 std::uint64_t gAlphaSingleSideId = 0;
+Build const* gBuild = nullptr;
 std::mutex gMutex;
 bool gAttempted = false;
 bool gClosed = true;
@@ -86,7 +121,7 @@ void detour(void* camera, void* collection, void const* rci, float farDistance2,
                 std::memcpy(&chunkPosY, shared + 0x18, sizeof chunkPosY); // BlockPos.y at shared + 0x14 + 4
                 float const dist2 = *reinterpret_cast<float const*>(rciBytes);
                 double const eyeY = static_cast<double>(
-                    static_cast<LevelRendererCamera const*>(camera)->mCameraPos.get().y
+                    raw(static_cast<LevelRendererCamera const*>(camera)->mCameraPos).y
                 );
                 auto const reason = decideTerrainSubChunk(chunkPosY, eyeY, dist2, maxVert, maxBelow, maxDist);
                 if (reason == TerrainCullReason::Vertical) {
@@ -138,15 +173,15 @@ bool readable(std::uintptr_t address, std::size_t size) {
 }
 
 template <std::size_t N>
-bool matches(std::uintptr_t exe, std::uintptr_t imageSize, std::uintptr_t rva, unsigned char const (&bytes)[N]) {
+bool matches(std::uintptr_t exe, std::uintptr_t imageSize, std::uintptr_t rva, std::array<unsigned char, N> const& bytes) {
     if (rva > imageSize || N > imageSize - rva || !readable(exe + rva, N)) return false;
-    return std::memcmp(reinterpret_cast<void const*>(exe + rva), bytes, N) == 0;
+    return std::memcmp(reinterpret_cast<void const*>(exe + rva), bytes.data(), N) == 0;
 }
 
 std::string validate(std::uintptr_t exe) {
-    auto const version = ll::getGameVersion();
-    if (version.major != 1 || version.minor != 26 || version.patch != 60)
-        return "disabled: game version " + version.to_string() + " is not 1.26.60";
+    gBuild = findGameBuild(kBuilds);
+    if (!gBuild) return unsupportedGameBuild();
+    auto const& b = *gBuild;
     if (!exe || !readable(exe, sizeof(IMAGE_DOS_HEADER))) return "disabled: exe header unreadable";
     auto const* dos = reinterpret_cast<IMAGE_DOS_HEADER const*>(exe);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0) return "disabled: invalid DOS header";
@@ -155,12 +190,12 @@ std::string validate(std::uintptr_t exe) {
     auto const* nt = reinterpret_cast<IMAGE_NT_HEADERS64 const*>(ntAddr);
     if (nt->Signature != IMAGE_NT_SIGNATURE) return "disabled: invalid NT header";
     std::uintptr_t const size = nt->OptionalHeader.SizeOfImage;
-    if (!matches(exe, size, kQueueChunkRva, kQueueChunkPrologue)) {
-        if (kQueueChunkRva + sizeof kQueueChunkPrologue > size
-            || !readable(exe + kQueueChunkRva, sizeof kQueueChunkPrologue)) {
+    if (!matches(exe, size, b.queueChunkRva, b.queueChunkPrologue)) {
+        if (b.queueChunkRva + b.queueChunkPrologue.size() > size
+            || !readable(exe + b.queueChunkRva, b.queueChunkPrologue.size())) {
             return "disabled: queueChunk address unreadable";
         }
-        auto const* code = reinterpret_cast<unsigned char const*>(exe + kQueueChunkRva);
+        auto const* code = reinterpret_cast<unsigned char const*>(exe + b.queueChunkRva);
         if (code[0] == 0xE9) {
             return "disabled: another mod already hooks queueChunk";
         }
@@ -168,12 +203,12 @@ std::string validate(std::uintptr_t exe) {
         std::snprintf(first, sizeof first, "%02X %02X", code[0], code[1]);
         return std::string("disabled: queueChunk prologue differs (starts ") + first + ")";
     }
-    if (!matches(exe, size, kAddToQueueRva, kAddToQueuePrologue)) {
+    if (!matches(exe, size, b.addToQueueRva, b.addToQueuePrologue)) {
         return "disabled: _addToRenderChunkQueue prologue differs";
     }
-    if (!matches(exe, size, kReadSharedRva, kReadSharedBytes)) return "disabled: shared pointer offset differs";
-    if (!matches(exe, size, kReadDist2Rva, kReadDist2Bytes)) return "disabled: distance offset differs";
-    if (!matches(exe, size, kReadPosRva, kReadPosBytes)) return "disabled: chunk position offset differs";
+    if (!matches(exe, size, b.readSharedRva, kReadSharedBytes)) return "disabled: shared pointer offset differs";
+    if (!matches(exe, size, b.readDist2Rva, kReadDist2Bytes)) return "disabled: distance offset differs";
+    if (!matches(exe, size, b.readPosRva, kReadPosBytes)) return "disabled: chunk position offset differs";
     return {};
 }
 
@@ -191,13 +226,13 @@ void ensureTerrainQueueHook() {
     gAlphaId = TerrainLayers::Alpha().id;
     gAlphaSeasonsId = TerrainLayers::AlphaSeasons().id;
     gAlphaSingleSideId = TerrainLayers::AlphaSingleSide().id;
-    gTarget = reinterpret_cast<void*>(exe + kQueueChunkRva);
+    gTarget = reinterpret_cast<void*>(exe + gBuild->queueChunkRva);
     if (ll::memory::hook(gTarget, reinterpret_cast<void*>(&detour), &gOriginal, ll::memory::HookPriority::Normal) != 0) {
         gStatus = "disabled: hook failed";
         gTarget = nullptr;
         return;
     }
-    gAddTarget = reinterpret_cast<void*>(exe + kAddToQueueRva);
+    gAddTarget = reinterpret_cast<void*>(exe + gBuild->addToQueueRva);
     if (ll::memory::hook(gAddTarget, reinterpret_cast<void*>(&addToQueueDetour), &gAddOriginal,
                          ll::memory::HookPriority::Normal) != 0) {
         ll::memory::unhook(gTarget, reinterpret_cast<void*>(&detour));

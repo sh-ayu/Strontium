@@ -1,6 +1,6 @@
 // Strontium - skips the data-driven render preparation of entities that are already culled.
 //
-// LevelRendererCamera's entity loop (RVA 0x53e0df0 in 1.26.60.05) hands every queue entry to an
+// LevelRendererCamera's entity loop (RVA 0x53e0df0 in 1.26.60.5) hands every queue entry to an
 // unexported "add to the data-driven batch" function (RVA 0x6eba680). Each added actor later goes
 // through the whole preparation (render params, Molang, animation, attachables) in the batch
 // function (RVA 0x6eba910), and only near its end is the ShadowContext checked. So switching an
@@ -15,14 +15,15 @@
 // exact bytes of the function and its call site match the build it was taken from. Otherwise the
 // option does nothing and the reason is shown in /stro status.
 
+#include "mod/GameBuild.hpp"
 #include "mod/Runtime.hpp"
 
-#include <ll/api/Versions.h>
 #include <ll/api/memory/Hook.h>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -33,27 +34,65 @@
 namespace sr {
 namespace {
 
-// Minecraft.Windows.exe 1.26.60.05.
-constexpr std::uintptr_t kAddRva = 0x6eba680;
-// bool add(Batch*, Actor&, shared_ptr<renderer> const&, ShadowContext): prologue and first checks.
-constexpr unsigned char kAddBytes[] = {
-    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0x2F, 0xDA, 0x44,
-    0x0B, 0x48, 0x31, 0xE0, 0x48, 0x89, 0x44, 0x24, 0x38, 0x4C, 0x8B, 0x51, 0x08, 0x4D, 0x85, 0xD2,
-    0x0F, 0x84, 0xFB, 0x00, 0x00, 0x00, 0x49, 0x8B, 0x00, 0x48, 0x85, 0xC0, 0x0F, 0x84, 0xEF, 0x00,
-    0x00, 0x00, 0x4D, 0x8B, 0x42, 0x38, 0x4D, 0x8B, 0x5A, 0x40, 0x4D, 0x29, 0xC3, 0x49, 0xC1, 0xEB};
-// The push of the 24-byte batch element {renderer data, context, actor} near the end of add().
-constexpr std::uintptr_t kPushRva = 0x6eba8b2;
-constexpr unsigned char kPushBytes[] = {
-    0x48, 0x8B, 0x43, 0x10, 0x48, 0x89, 0x44, 0x24, 0x20, 0x44, 0x88, 0x44, 0x24, 0x28, 0x48, 0x89,
-    0x7C, 0x24, 0x30, 0x48, 0x8B, 0x51, 0x20, 0x48, 0x3B, 0x51, 0x28, 0x74, 0x18, 0x48, 0x8B, 0x44,
-    0x24, 0x30, 0x48, 0x89, 0x42, 0x10, 0x0F, 0x10, 0x44, 0x24, 0x20, 0x0F, 0x11, 0x02};
-// The call site in the entity loop: rdx = actor, rcx = batch, r8 = renderer, call add().
-constexpr std::uintptr_t kCallRva = 0x53e17a9;
-constexpr unsigned char kCallBytes[] = {0x49, 0x8B, 0x16, 0x48, 0x8D, 0x4D, 0x30, 0x4C, 0x8D, 0x85,
-                                        0xB0, 0x01, 0x00, 0x00, 0xE8, 0xC4, 0x8E, 0xAD, 0x01};
-// After the call: a true result goes straight to the next queue entry.
-constexpr std::uintptr_t kResultRva = 0x53e1800;
-constexpr unsigned char kResultBytes[] = {0x40, 0x84, 0xFF, 0x0F, 0x85, 0x21, 0xFE, 0xFF, 0xFF};
+struct Build {
+    int patch; // 1.26.<patch>
+    std::uintptr_t addRva; // bool add(Batch*, Actor&, shared_ptr<renderer> const&, ShadowContext)
+    std::array<unsigned char, 64> addBytes;
+    std::size_t hookedPrefix; // bytes another hook's 5-byte jmp replaces (whole instructions)
+    std::uintptr_t pushRva; // push of the 24-byte batch element {renderer data, context, actor} near the end of add()
+    std::array<unsigned char, 46> pushBytes;
+    std::uintptr_t callRva; // call site in the entity loop: rdx = actor, r8 = renderer, call add()
+    std::array<unsigned char, 19> callBytes;
+    std::uintptr_t resultRva; // after the call: a true result goes straight to the next queue entry
+    std::array<unsigned char, 21> resultBytes;
+};
+
+constexpr std::array kBuilds{
+    // 1.26.60.5
+    Build{
+        .patch = 60,
+        .addRva = 0x6eba680,
+        .addBytes = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0x2F,
+                     0xDA, 0x44, 0x0B, 0x48, 0x31, 0xE0, 0x48, 0x89, 0x44, 0x24, 0x38, 0x4C, 0x8B, 0x51,
+                     0x08, 0x4D, 0x85, 0xD2, 0x0F, 0x84, 0xFB, 0x00, 0x00, 0x00, 0x49, 0x8B, 0x00, 0x48,
+                     0x85, 0xC0, 0x0F, 0x84, 0xEF, 0x00, 0x00, 0x00, 0x4D, 0x8B, 0x42, 0x38, 0x4D, 0x8B,
+                     0x5A, 0x40, 0x4D, 0x29, 0xC3, 0x49, 0xC1, 0xEB},
+        .hookedPrefix = 5,
+        .pushRva = 0x6eba8b2,
+        .pushBytes = {0x48, 0x8B, 0x43, 0x10, 0x48, 0x89, 0x44, 0x24, 0x20, 0x44, 0x88, 0x44, 0x24, 0x28,
+                      0x48, 0x89, 0x7C, 0x24, 0x30, 0x48, 0x8B, 0x51, 0x20, 0x48, 0x3B, 0x51, 0x28, 0x74,
+                      0x18, 0x48, 0x8B, 0x44, 0x24, 0x30, 0x48, 0x89, 0x42, 0x10, 0x0F, 0x10, 0x44, 0x24,
+                      0x20, 0x0F, 0x11, 0x02},
+        .callRva = 0x53e17a9,
+        .callBytes = {0x49, 0x8B, 0x16, 0x48, 0x8D, 0x4D, 0x30, 0x4C, 0x8D, 0x85, 0xB0, 0x01, 0x00, 0x00,
+                      0xE8, 0xC4, 0x8E, 0xAD, 0x01},
+        .resultRva = 0x53e1800,
+        .resultBytes = {0x40, 0x84, 0xFF, 0x0F, 0x85, 0x21, 0xFE, 0xFF, 0xFF, 0x4C, 0x8B, 0xA5, 0xD8, 0x01,
+                        0x00, 0x00, 0x4C, 0x3B, 0xA5, 0xE0, 0x01},
+    },
+    // 1.26.70.3
+    Build{
+        .patch = 70,
+        .addRva = 0x5f51fb0,
+        .addBytes = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
+                     0xEC, 0x68, 0x48, 0x8B, 0x05, 0xB9, 0x32, 0x97, 0x0D, 0x48, 0x31, 0xE0, 0x48, 0x89,
+                     0x44, 0x24, 0x60, 0x48, 0x8B, 0x41, 0x08, 0x48, 0x85, 0xC0, 0x0F, 0x84, 0xF5, 0x00,
+                     0x00, 0x00, 0x49, 0x8B, 0x18, 0x48, 0x85, 0xDB, 0x0F, 0x84, 0xE9, 0x00, 0x00, 0x00,
+                     0x4C, 0x8B, 0x00, 0x4C, 0x8B, 0x50, 0x08, 0x4D},
+        .hookedPrefix = 6,
+        .pushRva = 0x5f524ab,
+        .pushBytes = {0x49, 0x8B, 0x57, 0x10, 0x48, 0x89, 0x54, 0x24, 0x40, 0x88, 0x44, 0x24, 0x48, 0x4C,
+                      0x89, 0x44, 0x24, 0x50, 0x48, 0x8B, 0x51, 0x20, 0x48, 0x3B, 0x51, 0x28, 0x74, 0x18,
+                      0x48, 0x8B, 0x44, 0x24, 0x50, 0x48, 0x89, 0x42, 0x10, 0x0F, 0x10, 0x44, 0x24, 0x40,
+                      0x0F, 0x11, 0x02, 0x48},
+        .callRva = 0x5d03fd8,
+        .callBytes = {0x48, 0x8B, 0x13, 0x4C, 0x8D, 0x85, 0xD0, 0x09, 0x00, 0x00, 0xE8, 0xC9, 0xDF, 0x24,
+                      0x00, 0x90, 0x89, 0xC6, 0x48},
+        .resultRva = 0x5d04021,
+        .resultBytes = {0x40, 0x84, 0xF6, 0x48, 0x8B, 0xBD, 0x18, 0x0A, 0x00, 0x00, 0x0F, 0x84, 0x6F, 0xFE,
+                        0xFF, 0xFF, 0xE9, 0x9B, 0xFE, 0xFF, 0xFF},
+    },
+};
 
 using AddFn = bool (*)(void* batch, Actor* actor, void* renderer, std::uint8_t context);
 
@@ -62,6 +101,7 @@ using AddFn = bool (*)(void* batch, Actor* actor, void* renderer, std::uint8_t c
 // So it must be long-lived storage passed by address, like LL_TYPE_INSTANCE_HOOK's own.
 void* gOriginal = nullptr;
 void* gTarget = nullptr;
+Build const* gBuild = nullptr;
 std::mutex gMutex;
 bool gAttempted = false;
 bool gSharedWithOtherHook = false;
@@ -88,34 +128,34 @@ bool readable(std::uintptr_t address, std::size_t size) {
 }
 
 template <std::size_t N>
-bool matches(std::uintptr_t exe, std::uintptr_t imageSize, std::uintptr_t rva, unsigned char const (&bytes)[N]) {
+bool matches(std::uintptr_t exe, std::uintptr_t imageSize, std::uintptr_t rva, std::array<unsigned char, N> const& bytes) {
     if (rva + N > imageSize || !readable(exe + rva, N)) return false;
-    return std::memcmp(reinterpret_cast<void const*>(exe + rva), bytes, N) == 0;
+    return std::memcmp(reinterpret_cast<void const*>(exe + rva), bytes.data(), N) == 0;
 }
 
 std::string validate(std::uintptr_t exe) {
-    auto const version = ll::getGameVersion();
-    if (version.major != 1 || version.minor != 26 || version.patch != 60)
-        return "disabled: game version " + version.to_string() + " is not 1.26.60";
+    gBuild = findGameBuild(kBuilds);
+    if (!gBuild) return unsupportedGameBuild();
+    auto const& b = *gBuild;
     auto const* dos = reinterpret_cast<IMAGE_DOS_HEADER const*>(exe);
     auto const* nt = reinterpret_cast<IMAGE_NT_HEADERS64 const*>(exe + dos->e_lfanew);
     std::uintptr_t const size = nt->OptionalHeader.SizeOfImage;
-    if (!matches(exe, size, kAddRva, kAddBytes)) {
-        // Another mod may already hook it: its 5-byte jmp replaces exactly the first four
-        // instructions (push r14, rsi, rdi, rbp). The rest must still be the original code; the
-        // hook is then chained (LeviLamina relocates the jmp into the trampoline).
-        auto const* code = reinterpret_cast<unsigned char const*>(exe + kAddRva);
-        if (!readable(exe + kAddRva, sizeof kAddBytes) || code[0] != 0xE9
-            || std::memcmp(code + 5, kAddBytes + 5, sizeof kAddBytes - 5) != 0) {
+    if (!matches(exe, size, b.addRva, b.addBytes)) {
+        // Another mod may already hook it: its 5-byte jmp replaces the first few instructions. The
+        // rest must still be the original code; the hook is then chained (LeviLamina relocates the
+        // jmp into the trampoline).
+        auto const* code = reinterpret_cast<unsigned char const*>(exe + b.addRva);
+        if (!readable(exe + b.addRva, b.addBytes.size()) || code[0] != 0xE9
+            || std::memcmp(code + b.hookedPrefix, b.addBytes.data() + b.hookedPrefix, b.addBytes.size() - b.hookedPrefix) != 0) {
             char first[8];
             std::snprintf(first, sizeof first, "%02X %02X", code[0], code[1]);
             return std::string("disabled: batch add function bytes differ (starts ") + first + ")";
         }
         gSharedWithOtherHook = true;
     }
-    if (!matches(exe, size, kPushRva, kPushBytes)) return "disabled: batch element bytes differ";
-    if (!matches(exe, size, kCallRva, kCallBytes)) return "disabled: entity loop call site differs";
-    if (!matches(exe, size, kResultRva, kResultBytes)) return "disabled: entity loop result check differs";
+    if (!matches(exe, size, b.pushRva, b.pushBytes)) return "disabled: batch element bytes differ";
+    if (!matches(exe, size, b.callRva, b.callBytes)) return "disabled: entity loop call site differs";
+    if (!matches(exe, size, b.resultRva, b.resultBytes)) return "disabled: entity loop result check differs";
     return {};
 }
 
@@ -130,7 +170,7 @@ void ensureBatchSkipHook() {
         gStatus = std::move(problem);
         return;
     }
-    gTarget = reinterpret_cast<void*>(exe + kAddRva);
+    gTarget = reinterpret_cast<void*>(exe + gBuild->addRva);
     if (ll::memory::hook(gTarget, reinterpret_cast<void*>(&detour), &gOriginal, ll::memory::HookPriority::Normal) != 0) {
         gStatus = "disabled: hook failed";
         gTarget = nullptr;
