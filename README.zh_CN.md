@@ -5,6 +5,8 @@
 一款面向 **Minecraft: Bedrock Edition**（**LeviLamina Client 26.60.x**）的原生 C++20 客户端渲染优化模组。  
 Strontium 通过剔除被方块遮挡或位于视野外的实体、方块实体、粒子与名称标签，在不改变游戏逻辑、不向服务器发包的前提下降低 CPU 与 GPU 负载；同时提供面向低配电脑与高负载场景的可选地形子区块与视觉限制开关。
 
+如果喜欢 Strontium，欢迎在 GitHub 上点个 Star，让更多玩家发现它。
+
 ---
 
 ## 兼容性

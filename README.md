@@ -5,6 +5,8 @@
 A native C++20 client-side rendering optimization mod for **Minecraft: Bedrock Edition** (**LeviLamina Client 26.60.x**).  
 Strontium reduces unnecessary CPU and GPU work by culling hidden or off-screen entities, block entities, particles, and name tags without altering gameplay or server packets, and also provides optional terrain and visual limit toggles for low-end PCs or heavy scenes.
 
+If you enjoy Strontium, a star on GitHub helps other players find it.
+
 ---
 
 ## Compatibility
