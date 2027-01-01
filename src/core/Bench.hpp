@@ -3,6 +3,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -54,6 +55,26 @@ private:
     // Per-round FPS of each side, for the spread between rounds.
     std::vector<double> mRoundOff, mRoundOn;
     std::size_t mSegmentStartIndex = 0;
+};
+
+// One writer on the server thread, sampled at phase boundaries under the caller's lock.
+class TickBench {
+public:
+    void transition(Bench::Phase next, Bench::Clock::time_point now);
+    void completed(double milliseconds);
+    std::string report() const;
+
+private:
+    struct Side {
+        std::uint64_t count = 0;
+        double totalMs = 0;
+        double seconds = 0;
+    };
+    Side mOff, mOn;
+    Bench::Phase mPhase = Bench::Phase::Idle;
+    Bench::Clock::time_point mStart{};
+    std::uint64_t mStartCount = 0;
+    bool mMissing = false;
 };
 
 std::string formatReport(FrameSummary const& off, FrameSummary const& on);

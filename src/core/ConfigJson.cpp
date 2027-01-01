@@ -10,7 +10,8 @@ namespace sr {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(EntityCullingConfig, enabled, occlusion, occludePlayers,
                                                 cullBehindCamera, distanceCulling, mobDistance, itemDistance,
                                                 projectileDistance, playerDistance, maxVisibleEntities,
-                                                skipHiddenPreparation, skipUnlitInVibrantVisuals)
+                                                skipHiddenPreparation, skipUnlitInVibrantVisuals, animationThrottle,
+                                                animationThrottleDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BlockEntityCullingConfig, enabled, occlusion, distanceCulling,
                                                 maxDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ParticleCullingConfig, enabled, maxDistance, disableAll)
@@ -20,10 +21,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TerrainConfig, maxVerticalDelta,
                                                 foliageDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OcclusionConfig, maxDistance, visibleRecheckFrames,
                                                 blockLookupBudget, actorMargin)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SystemConfig, disablePowerThrottling)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SystemConfig, disablePowerThrottling, fastGpuSubAllocator)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AdaptivePerformanceConfig, enabled, targetFPS, maxLevel,
+                                                adjustFoliage, adjustParticles, adjustAnimations,
+                                                adjustEntityDistance, adjustTerrainDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ConfigData, version, enabled, showMessages, entityCulling,
                                                 blockEntityCulling, particleCulling, visuals, terrain, occlusion,
-                                                system)
+                                                system, adaptivePerformance)
 
 namespace {
 using Json = nlohmann::json;

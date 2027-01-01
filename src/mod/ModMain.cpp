@@ -1,5 +1,6 @@
 // Strontium - mod lifecycle, config hot reload, client commands, statistics and benchmark.
 
+#include "core/AdaptivePerformance.hpp"
 #include "core/Bench.hpp"
 #include "core/Commands.hpp"
 #include "core/ConfigJson.hpp"
@@ -103,6 +104,8 @@ private:
     // last good config. force: apply even when the file text is unchanged.
     bool reload(bool force, bool initial = false);
     void publishLocked();
+    void updateAdaptive(StatsSnapshot const& stats);
+    std::string adaptiveTextLocked() const;
     void watch(std::stop_token stop);
     void queueMessage(std::string message);
     std::string statusText();
@@ -116,7 +119,12 @@ private:
     std::condition_variable_any mWorkerWake;
     ConfigData mConfig;
     std::optional<bool> mEnabledOverride;
-    std::vector<std::unique_ptr<Settings const>> mPublished; // kept alive until disable()
+    // Reuse immutable snapshots on level changes. Only config reloads create new sets.
+    using Levels = std::array<Settings, 5>;
+    std::vector<std::unique_ptr<Levels const>> mPublished;
+    AdaptivePerformance mAdaptive; // guarded by mMutex
+    bool mGameplayWindow = false; // game thread only
+    Settings const* mWindowSettings = nullptr;
     bool mPowerThrottlingDisabled = false; // true while this mod has opted the process out
     bool mReloadRequested = false;
     std::deque<std::string> mMessages;
@@ -141,6 +149,24 @@ private:
 };
 
 Mod mod;
+
+std::mutex tickMutex;
+TickBench tickBench;
+std::atomic<bool> measureTicks{false};
+bool tickHookInstalled = false;
+
+LL_TYPE_INSTANCE_HOOK(LocalTickHook, ll::memory::HookPriority::Normal, Level, &Level::$tick, void) {
+    InFlight guard;
+    if (!measureTicks.load(std::memory_order_acquire) || isClientSide()) {
+        origin();
+        return;
+    }
+    auto const begin = Clock::now();
+    origin();
+    double const ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+    std::lock_guard lock(tickMutex);
+    if (measureTicks.load(std::memory_order_relaxed)) tickBench.completed(ms);
+}
 
 LL_TYPE_INSTANCE_HOOK(FrameHook, ll::memory::HookPriority::Normal, MinecraftGame, &MinecraftGame::$update, void) {
     InFlight guard;
@@ -218,12 +244,15 @@ bool Mod::reload(bool force, bool initial) {
 }
 
 void Mod::publishLocked() {
-    auto settings = std::make_unique<Settings>();
-    settings->config = mConfig;
-    settings->active = mRunning && mEnabledOverride.value_or(mConfig.enabled);
+    auto settings = std::make_unique<Levels>();
+    for (int i = 0; i <= 4; ++i) {
+        (*settings)[i].config = adaptiveSettings(mConfig, i);
+        (*settings)[i].active = mRunning && mEnabledOverride.value_or(mConfig.enabled);
+    }
     // Own it before publishing it, so a failed allocation cannot leave a dangling pointer behind.
     mPublished.push_back(std::move(settings));
-    runtime().settings.store(mPublished.back().get(), std::memory_order_release);
+    mAdaptive = {};
+    runtime().settings.store(mPublished.back()->data(), std::memory_order_release);
 
     // The process setting is only touched once this mod has changed it, so a state set by
     // something else is left alone while the option is off.
@@ -250,9 +279,13 @@ bool Mod::enable() {
         disable();
         return false;
     }
+    if (!tickHookInstalled) tickHookInstalled = LocalTickHook::hook() == 0;
+    if (!tickHookInstalled) logger().warn("Local TPS unavailable: Level::tick hook failed");
     installProfileHooks();
     allowBatchSkipHook();
     allowTerrainQueueHook();
+    allowAnimThrottleHook();
+    allowGpuSubAllocHook();
     if (!installRenderHooks()) {
         logger().error("Could not install the render hooks. Culling stays off.");
         disable();
@@ -276,6 +309,7 @@ bool Mod::disable() {
         mRunning = false;
         publishLocked(); // culling off and power throttling restored before the hooks go away
     }
+    measureTicks.store(false, std::memory_order_release);
     mBench.cancel();
     runtime().bypass.store(false);
     if (uiProfileRunning()) stopUiProfile(); // puts the original UI listeners back
@@ -294,10 +328,13 @@ bool Mod::disable() {
         return runtime().inFlight.load(std::memory_order_acquire) == 0;
     };
     drain(500ms);
+    if (tickHookInstalled && LocalTickHook::unhook()) tickHookInstalled = false;
     bool const profiles = uninstallProfileHooks();
     bool const batch = uninstallBatchSkipHook();
     bool const terrain = uninstallTerrainQueueHook();
-    bool const renders = uninstallRenderHooks() && profiles && batch && terrain;
+    bool const anim = uninstallAnimThrottleHook();
+    bool const suballoc = uninstallGpuSubAllocHook();
+    bool const renders = uninstallRenderHooks() && profiles && batch && terrain && anim && suballoc && !tickHookInstalled;
     bool const commands = CommandHook::unhook();
     bool const frames = FrameHook::unhook();
     bool const drained = drain(500ms);
@@ -332,6 +369,34 @@ void Mod::queueMessage(std::string message) {
     if (mMessages.size() < 16) mMessages.push_back(std::move(message));
 }
 
+void Mod::updateAdaptive(StatsSnapshot const& stats) {
+    auto& rt = runtime();
+    auto const* current = rt.settings.load(std::memory_order_acquire);
+    bool const valid = mGameplayWindow && current && current == mWindowSettings &&
+                       current->active && current->config.adaptivePerformance.enabled && !mBench.running();
+    mGameplayWindow = true;
+    mWindowSettings = current;
+    double cap = 0;
+    if (valid) {
+        auto constrain = [&](double limit) {
+            if (std::isfinite(limit) && limit > 0 && (!cap || limit < cap)) cap = limit;
+        };
+        if (auto client = ll::service::getClientInstance()) constrain(client->getOptions().getMaxFrameRate());
+        if (stats.rdTargetMs > 0) constrain(1000.0 / stats.rdTargetMs);
+        if (auto* builder = renderDragonFrameBuilder(); builder && builder->isVSyncEnabled_DEPRECATED()) {
+            constrain(foregroundRefreshRate());
+        }
+    }
+    std::lock_guard lock(mMutex);
+    if (!valid || current != rt.settings.load(std::memory_order_acquire)) {
+        mAdaptive.pause();
+        return;
+    }
+    int const level = mAdaptive.update(mConfig.adaptivePerformance, stats.seconds, stats.frames / stats.seconds, cap);
+    mWindowSettings = &(*mPublished.back())[level];
+    if (current != mWindowSettings) rt.settings.store(mWindowSettings, std::memory_order_release);
+}
+
 void Mod::afterFrame() {
     auto& rt = runtime();
     rt.gameThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
@@ -340,16 +405,34 @@ void Mod::afterFrame() {
 
     Actor const* local = nullptr;
     Actor const* vehicle = nullptr;
+    auto const* snapshot = rt.settings.load(std::memory_order_acquire);
+    bool const adaptive = snapshot && snapshot->active && snapshot->config.adaptivePerformance.enabled;
+    bool gameplay = false;
     if (auto client = ll::service::getClientInstance()) {
         if (auto* player = client->getLocalPlayer()) {
             local = player;
             vehicle = player->getVehicle();
+            gameplay = adaptive && !mBench.running() && !client->isShowingMenu() &&
+                       client->getTopScreenName() == "hud_screen" && gameInForeground();
         }
         if (frame % 30 == 0 || frame < 4) {
             rt.vibrantVisuals.store(client->getOptions().isVibrantVisualsEnabledAndSupported(), std::memory_order_relaxed);
         }
     }
+    mGameplayWindow = mGameplayWindow && gameplay;
     if (local != mLastLocalPlayer) {
+        if (mBench.running()) {
+            measureTicks.store(false, std::memory_order_release);
+            mBench.cancel();
+            rt.bypass.store(false, std::memory_order_relaxed);
+            queueMessage("Benchmark cancelled: local player changed.");
+        }
+        mGameplayWindow = false;
+        if (adaptive) {
+            std::lock_guard lock(mMutex);
+            mAdaptive = {};
+            if (mRunning) rt.settings.store(mPublished.back()->data(), std::memory_order_release);
+        }
         mLastLocalPlayer = local;
         requestCacheReset();
     }
@@ -359,6 +442,12 @@ void Mod::afterFrame() {
     // The batch skip and terrain culling hooks are installed (after their checks) only once enabled.
     if (auto const* settings = rt.settings.load(std::memory_order_acquire); settings && settings->active) {
         if (settings->config.entityCulling.skipHiddenPreparation) ensureBatchSkipHook();
+        if (settings->config.entityCulling.enabled && settings->config.entityCulling.animationThrottle) {
+            ensureAnimThrottleHook();
+        }
+        if (settings->config.system.fastGpuSubAllocator) {
+            ensureGpuSubAllocHook();
+        }
         if (settings->config.terrain.maxVerticalDelta > 0 || settings->config.terrain.maxBelowDepth > 0
             || settings->config.terrain.maxDistance > 0 || settings->config.terrain.foliageDistance > 0) {
             ensureTerrainQueueHook();
@@ -419,6 +508,12 @@ void Mod::afterFrame() {
         s.terrainSkippedVertical = c.terrainSkippedVertical.take();
         s.terrainSkippedDistance = c.terrainSkippedDistance.take();
         s.terrainSkippedFoliage = c.terrainSkippedFoliage.take();
+        s.animChecked = c.animChecked.take();
+        s.animSkipped = c.animSkipped.take();
+        s.gpuAllocHits = c.gpuAllocHits.take();
+        s.gpuAllocMisses = c.gpuAllocMisses.take();
+        s.gpuFreeFast = c.gpuFreeFast.take();
+        s.gpuFreeReclaim = c.gpuFreeReclaim.take();
         s.updateNs = c.updateNs.take();
         s.worldPassNs = c.worldPassNs.take();
         s.queueBuildNs = c.queueBuildNs.take();
@@ -444,6 +539,7 @@ void Mod::afterFrame() {
         }
         mStatsWindowStart = now;
         mStatsWindowFrames = 0;
+        if (adaptive) updateAdaptive(s);
         std::lock_guard lock(mMutex);
         mLastStats = s;
     }
@@ -457,6 +553,7 @@ void Mod::afterFrame() {
             stop = std::exchange(mBenchStopRequest, false);
         }
         if (stop) {
+            measureTicks.store(false, std::memory_order_release);
             mBench.cancel();
             rt.bypass.store(false, std::memory_order_relaxed);
         }
@@ -466,6 +563,14 @@ void Mod::afterFrame() {
                 mBenchSettings = settings;
                 // Rounds of about 5 s per side, alternating the order, with a 1 s warm-up each.
                 mBench.start(now, *start, 1.0, std::max(1, static_cast<int>(*start / 5)));
+                measureTicks.store(false, std::memory_order_release);
+                {
+                    std::lock_guard lock(tickMutex);
+                    tickBench = {};
+                    // A tick can begin during warm-up and finish in the measured window.
+                    tickBench.transition(mBench.phase(), Clock::now());
+                    measureTicks.store(true, std::memory_order_release);
+                }
                 rt.bypass.store(true, std::memory_order_relaxed);
             } else {
                 queueMessage("Strontium is off. Run /stro on before the benchmark.");
@@ -473,16 +578,26 @@ void Mod::afterFrame() {
         }
     }
     if (mBench.running() && rt.settings.load(std::memory_order_acquire) != mBenchSettings) {
+        measureTicks.store(false, std::memory_order_release);
         mBench.cancel();
         rt.bypass.store(false, std::memory_order_relaxed);
         queueMessage("Benchmark cancelled: settings changed during the run.");
     }
     if (mBench.running()) {
+        auto const previous = mBench.phase();
         auto const report = mBench.frame(now);
+        if (previous != mBench.phase()) {
+            std::lock_guard lock(tickMutex);
+            tickBench.transition(mBench.phase(), Clock::now());
+            measureTicks.store(mBench.running(), std::memory_order_release);
+        }
         rt.bypass.store(mBench.bypass(), std::memory_order_relaxed);
         if (report) {
             logger().info("Benchmark: {}", *report);
             queueMessage("Benchmark: " + *report);
+            auto const ticks = tickHookInstalled ? tickBench.report() : "Local TPS unavailable: tick hook failed.";
+            logger().info("Benchmark: {}", ticks);
+            queueMessage(ticks);
         }
     }
 
@@ -534,13 +649,24 @@ void Mod::afterFrame() {
     for (auto const& message : messages) showMessage(message);
 }
 
+std::string Mod::adaptiveTextLocked() const {
+    auto const* current = runtime().settings.load(std::memory_order_acquire);
+    if (!current || !current->active || !mConfig.adaptivePerformance.enabled) return "Adaptive: off";
+    auto const& cfg = current->config;
+    return fmt::format("Adaptive: level {}/{} | target {} FPS | foliage {} | particles {} | animation {}",
+                       mAdaptive.level(), cfg.adaptivePerformance.maxLevel, cfg.adaptivePerformance.targetFPS,
+                       cfg.terrain.foliageDistance, cfg.particleCulling.maxDistance,
+                       cfg.entityCulling.animationThrottle ? std::to_string(cfg.entityCulling.animationThrottleDistance) : "off");
+}
+
 std::string Mod::statusText() {
     std::lock_guard lock(mMutex);
     bool const active = mEnabledOverride.value_or(mConfig.enabled);
-    auto const& c = mConfig;
+    auto const* current = runtime().settings.load(std::memory_order_acquire);
+    auto const& c = current ? current->config : mConfig;
     return fmt::format(
         "{} | entities {} (occlusion {}, distance {}) | block entities {} (occlusion {}, distance {}) | "
-        "particles {} ({} blocks) | skip hidden preparation {} | power throttling off: {}",
+        "particles {} ({} blocks) | skip hidden preparation {} | power throttling off: {} | {}",
         active ? "ON" : "OFF",
         onOff(c.entityCulling.enabled),
         onOff(c.entityCulling.occlusion),
@@ -551,15 +677,17 @@ std::string Mod::statusText() {
         onOff(c.particleCulling.enabled),
         c.particleCulling.maxDistance,
         onOff(c.entityCulling.skipHiddenPreparation),
-        onOff(c.system.disablePowerThrottling)
+        onOff(c.system.disablePowerThrottling), adaptiveTextLocked()
     );
 }
 
 std::vector<std::string> Mod::statsText() {
     StatsSnapshot s;
+    std::string adaptive;
     {
         std::lock_guard lock(mMutex);
         s = mLastStats;
+        adaptive = adaptiveTextLocked();
     }
     if (s.frames == 0) return {"No statistics yet. Try again in a second."};
     std::string actorsLine;
@@ -597,10 +725,15 @@ std::vector<std::string> Mod::statsText() {
                     s.batchSkipped / f, s.queueSkyDark / f, s.nativeShadowEntries / f,
                     batchSkipHookStatus() + (arkeShadersActive() ? " (paused: Arke shaders on)" : "")
                         + (runtime().vibrantVisuals.load() ? " (Vibrant Visuals: only entities in darkness)" : "")),
+        fmt::format("Animation throttle/frame: {:.1f} skipped / {:.1f} checked | hook: {}",
+                    s.animSkipped / f, s.animChecked / f, animThrottleHookStatus()),
+        fmt::format("GPU sub-allocator/frame: {:.1f} hit / {:.1f} miss, {:.1f} fast free / {:.1f} reclaim | hook: {}",
+                    s.gpuAllocHits / f, s.gpuAllocMisses / f, s.gpuFreeFast / f, s.gpuFreeReclaim / f,
+                    gpuSubAllocHookStatus()),
         fmt::format("Block entities/frame: {:.1f} checked, culled {:.1f} by distance + {:.1f} by occlusion ({:.1f} kept), {:.1f} outside the world view",
                     s.blocksSeen / f, s.blocksDistance / f, s.blocksOccluded / f, s.blocksKeptForMetadata / f, s.blocksOtherPass / f),
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
-        fmt::format("Terrain queue/frame: {:.1f} chunks (skipped {:.1f} vertical + {:.1f} distance, {:.1f} foliage layers) | hook: {}",
+        fmt::format("Terrain queue/frame: {:.1f} chunks (skipped {:.1f} vertical + {:.1f} distance, {:.1f} far-LOD) | hook: {}",
                     s.terrainChunksTotal / f, s.terrainSkippedVertical / f, s.terrainSkippedDistance / f,
                     s.terrainSkippedFoliage / f, terrainQueueHookStatus()),
         fmt::format("Cost {:.3f} ms/frame ({:.0f} cell tests, {:.0f} world lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
@@ -621,6 +754,7 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("RenderDragon: render thread {:.2f} ms, main waits {:.2f} ms for completion, GPU avg {:.2f} ms, target frame {:.2f} ms",
                     s.rdSamples ? s.rdRenderThreadUs / 1000.0 / s.rdSamples : -1.0,
                     s.rdSamples ? s.rdWaitUs / 1000.0 / s.rdSamples : -1.0, s.rdGpuMs, s.rdTargetMs),
+        adaptive,
         actorsLine,
     };
     // Per-function UI timing: "all" includes other mods' hooks on that function, "game" is the

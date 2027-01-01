@@ -1,10 +1,13 @@
 // Strontium core tests (no LeviLamina dependency).
 
+#include "core/AdaptivePerformance.hpp"
+#include "core/AnimThrottle.hpp"
 #include "core/Bench.hpp"
 #include "core/Commands.hpp"
 #include "core/ConfigJson.hpp"
 #include "core/Culling.hpp"
 #include "core/Occlusion.hpp"
+#include "core/SubAllocIndex.hpp"
 #include "core/TerrainCull.hpp"
 
 #include <chrono>
@@ -404,6 +407,63 @@ void testCategories() {
     CHECK(!beyond(1e12, 0));
 }
 
+void testAdaptivePerformance() {
+    using namespace sr;
+    auto migrated = addMissingKeys(R"({"terrain":{"foliageDistance":96},"other":42})");
+    CHECK(migrated.find("adaptivePerformance") != std::string::npos);
+    CHECK(migrated.find("other") != std::string::npos);
+    auto base = parseConfig(migrated);
+    auto& options = base.adaptivePerformance;
+    CHECK(!options.enabled && options.targetFPS == 120 && options.maxLevel == 3);
+    CHECK(dumpConfig(adaptiveSettings(base, 4)) == dumpConfig(base));
+    auto bounds = parseConfig(R"({"adaptivePerformance":{"targetFPS":0,"maxLevel":99}})");
+    CHECK(bounds.adaptivePerformance.targetFPS == 15 && bounds.adaptivePerformance.maxLevel == 4);
+    options.enabled = true;
+    CHECK(parseConfig(dumpConfig(base)).adaptivePerformance.enabled);
+    AdaptivePerformance control;
+    auto tick = [&](double fps, double cap = 0) { return control.update(options, 1, fps, cap); };
+    CHECK(tick(90) == 0);
+    control.pause();
+    CHECK(tick(90) == 0);
+    CHECK(tick(114) == 0);
+    CHECK(tick(80) == 0);
+    CHECK(tick(80) == 1);
+    for (int i = 0; i < 3; ++i) CHECK(tick(80) == 1);
+    CHECK(tick(80) == 1);
+    CHECK(tick(80) == 2);
+    for (int i = 0; i < 20; ++i) tick(70);
+    CHECK(control.level() == 3);
+    auto reduced = adaptiveSettings(base, control.level());
+    CHECK(reduced.terrain.foliageDistance == 48 && reduced.particleCulling.maxDistance == 48);
+    CHECK(reduced.entityCulling.animationThrottle && reduced.entityCulling.animationThrottleDistance == 16);
+    CHECK(reduced.terrain.maxDistance == 0 && reduced.entityCulling.mobDistance == 128);
+    for (int i = 0; i < 4; ++i) CHECK(tick(140) == 3);
+    CHECK(tick(140) == 2);
+    for (int i = 0; i < 16; ++i) tick(60, 60);
+    CHECK(control.level() == 0);
+    CHECK(dumpConfig(adaptiveSettings(base, control.level())) == dumpConfig(base));
+    CHECK(tick(55, 60) == 0);
+    CHECK(control.update(options, 3, 10, 60) == 0);
+    CHECK(tick(55, 60) == 0);
+    CHECK(tick(55, 60) == 1);
+    options.enabled = false;
+    CHECK(tick(50) == 0);
+    options.enabled = true;
+    options.adjustEntityDistance = options.adjustTerrainDistance = true;
+    options.adjustFoliage = options.adjustParticles = options.adjustAnimations = false;
+    reduced = adaptiveSettings(base, 4);
+    CHECK(reduced.terrain.foliageDistance == 96 && reduced.particleCulling.maxDistance == 96);
+    CHECK(!reduced.entityCulling.animationThrottle && reduced.terrain.maxDistance == 160);
+    CHECK(reduced.entityCulling.mobDistance == 80 && reduced.entityCulling.itemDistance == 40);
+    CHECK(reduced.entityCulling.playerDistance == 0 && reduced.entityCulling.projectileDistance == 64);
+    base.entityCulling.animationThrottle = true;
+    base.entityCulling.animationThrottleDistance = 0;
+    base.terrain.maxDistance = 64;
+    options.adjustAnimations = true;
+    reduced = adaptiveSettings(base, 1);
+    CHECK(reduced.entityCulling.animationThrottleDistance == 0 && reduced.terrain.maxDistance == 64);
+}
+
 void testConfig() {
     auto defaults = parseConfig("{}");
     CHECK(defaults.enabled);
@@ -475,6 +535,35 @@ void testCommands() {
     CHECK(parseCommand("/stro bench 10x").kind == CommandKind::Invalid);
     CHECK(parseCommand("/stro nope").kind == CommandKind::Invalid);
     CHECK(parseCommand("/stro on now").kind == CommandKind::Invalid);
+}
+
+void testTickBench() {
+    using namespace sr;
+    using namespace std::chrono;
+    using Phase = Bench::Phase;
+    TickBench ticks;
+    auto t = Bench::Clock::time_point{};
+    CHECK(ticks.report().find("unavailable") != std::string::npos);
+    ticks.transition(Phase::WarmOff, t);
+    ticks.completed(500);
+    ticks.transition(Phase::MeasureOff, t + seconds(1));
+    for (int i = 0; i < 15; ++i) ticks.completed(60);
+    ticks.transition(Phase::WarmOn, t + seconds(2));
+    ticks.completed(500);
+    ticks.transition(Phase::MeasureOn, t + seconds(3));
+    for (int i = 0; i < 40; ++i) ticks.completed(25);
+    ticks.transition(Phase::WarmOn, t + seconds(5));
+    ticks.transition(Phase::MeasureOn, t + seconds(6));
+    for (int i = 0; i < 20; ++i) ticks.completed(10);
+    ticks.transition(Phase::WarmOff, t + seconds(7));
+    ticks.transition(Phase::MeasureOff, t + seconds(8));
+    for (int i = 0; i < 15; ++i) ticks.completed(62);
+    ticks.transition(Phase::Idle, t + seconds(9));
+    CHECK(ticks.report().find("OFF 15.00 TPS (61.00 ms/level tick, 30 ticks)") != std::string::npos);
+    CHECK(ticks.report().find("ON 20.00 TPS (20.00 ms/level tick, 60 ticks)") != std::string::npos);
+    ticks.transition(Phase::MeasureOn, t + seconds(10));
+    ticks.transition(Phase::Idle, t + seconds(11));
+    CHECK(ticks.report().find("unavailable") != std::string::npos);
 }
 
 void testBench() {
@@ -1084,12 +1173,16 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(oldCfg.terrain.maxBelowDepth == 0);
     CHECK(oldCfg.terrain.maxDistance == 0);
     CHECK(oldCfg.terrain.foliageDistance == 0);
+    CHECK(!oldCfg.entityCulling.animationThrottle);
+    CHECK(oldCfg.entityCulling.animationThrottleDistance == 16);
+    CHECK(!oldCfg.system.fastGpuSubAllocator);
 
     // Clamping for entity cap and terrain limits
     auto const clamped = parseConfig(
-        R"({"version":1,"entityCulling":{"maxVisibleEntities":9999},"terrain":{"maxVerticalDelta":10,"maxBelowDepth":4,"maxDistance":10,"foliageDistance":10}})"
+        R"({"version":1,"entityCulling":{"maxVisibleEntities":9999,"animationThrottleDistance":999},"terrain":{"maxVerticalDelta":10,"maxBelowDepth":4,"maxDistance":10,"foliageDistance":10}})"
     );
     CHECK(clamped.entityCulling.maxVisibleEntities == 512);
+    CHECK(clamped.entityCulling.animationThrottleDistance == 128);
     CHECK(clamped.terrain.maxVerticalDelta == 32);
     CHECK(clamped.terrain.maxBelowDepth == 16);
     CHECK(clamped.terrain.maxDistance == 48);
@@ -1178,6 +1271,159 @@ void testBehindCameraAndVisualsConfig() {
     int const usedFine = 100000 - bFine;
     int const usedCoarse = 100000 - bCoarse;
     CHECK(usedCoarse * 2 <= usedFine);
+
+    // AnimThrottle: distance tiers, crowd tiers, NaN safety, and staggered phase distribution
+    CHECK(animationUpdateInterval(5.0 * 5.0, 16, 10) == 1);
+    CHECK(animationUpdateInterval(5.0 * 5.0, 16, 60) == 2);
+    CHECK(animationUpdateInterval(5.0 * 5.0, 16, 150) == 3);
+    CHECK(animationUpdateInterval(20.0 * 20.0, 16, 10) == 2);
+    CHECK(animationUpdateInterval(36.0 * 36.0, 16, 10) == 3);
+    CHECK(animationUpdateInterval(52.0 * 52.0, 16, 10) == 4);
+    CHECK(animationUpdateInterval(5.0 * 5.0, 0, 10) == 2);
+    CHECK(animationUpdateInterval(std::numeric_limits<double>::quiet_NaN(), 16, 150) == 1);
+    int updatedFrames = 0;
+    for (std::uint64_t f = 0; f < 12; ++f) {
+        if (!shouldSkipAnimationUpdate(52.0 * 52.0, 16, 10, f, 0x12345678ULL)) ++updatedFrames;
+    }
+    CHECK(updatedFrames == 3); // 12 frames / interval 4 = exactly 3 updates
+}
+
+void testSubAllocIndex() {
+    // Compare O(log M) SubAllocIndex against a vanilla O(M) sorted-vector reference over random
+    // alloc / free / coalesce / full-reclaim sequences.
+    constexpr std::uint64_t kPoolSize = 4ULL * 1024ULL * 1024ULL;
+    std::vector<FreeBlockRaw> refVec;
+    SubAllocIndex idx;
+
+    auto refInsert = [&](FreeBlockRaw b) {
+        auto it = std::lower_bound(refVec.begin(), refVec.end(), b, [](FreeBlockRaw const& a, FreeBlockRaw const& c) {
+            if (a.backing != c.backing) return a.backing < c.backing;
+            if (a.start != c.start) return a.start < c.start;
+            return a.end < c.end;
+        });
+        it = refVec.insert(it, b);
+        auto first = it;
+        if (first != refVec.begin()) {
+            auto prev = std::prev(first);
+            if (prev->backing == first->backing && prev->end == first->start) first = prev;
+        }
+        auto last = it;
+        auto next = std::next(last);
+        if (next != refVec.end() && next->backing == last->backing && last->end == next->start) last = next;
+        first->end = last->end;
+        if (first != last) refVec.erase(std::next(first), std::next(last));
+    };
+
+    auto refPopBest = [&](std::uint64_t req, FreeBlockRaw& out) -> bool {
+        std::uint64_t bestWaste = 0xffffffffULL;
+        auto bestIt = refVec.end();
+        for (auto it = refVec.begin(); it != refVec.end(); ++it) {
+            std::uint64_t const sz = it->size();
+            if (sz >= req && (sz - req) < bestWaste) {
+                bestWaste = sz - req;
+                bestIt = it;
+            }
+        }
+        if (bestIt == refVec.end()) return false;
+        out = *bestIt;
+        refVec.erase(bestIt);
+        return true;
+    };
+
+    struct LiveAlloc {
+        std::uint64_t backing;
+        std::uint64_t start;
+        std::uint64_t end;
+    };
+    std::vector<LiveAlloc> live;
+    std::mt19937_64 rng(0x5EED1234ULL);
+    std::uint64_t nextBacking = 0x10000ULL;
+    bool allMatched = true;
+    int reclaimHits = 0;
+
+    for (int step = 0; step < 3000; ++step) {
+        bool const doAlloc = live.empty() || (rng() % 100 < 55);
+        if (doAlloc) {
+            std::uint64_t const req = ((rng() % 512) + 1) * 64ULL;
+            FreeBlockRaw refOut{}, idxOut{};
+            bool const rOk = refPopBest(req, refOut);
+            bool const iOk = idx.tryPopBestFit(req, idxOut);
+            if (rOk != iOk) { allMatched = false; break; }
+            if (rOk) {
+                if (refOut.backing != idxOut.backing || refOut.start != idxOut.start || refOut.end != idxOut.end) {
+                    allMatched = false;
+                    break;
+                }
+                live.push_back({refOut.backing, refOut.start, refOut.start + req});
+                if (refOut.start + req < refOut.end) {
+                    FreeBlockRaw rem = refOut;
+                    rem.start += req;
+                    refInsert(rem);
+                    idx.insertAndCoalesce(rem);
+                }
+            } else {
+                std::uint64_t const b = nextBacking;
+                nextBacking += 0x1000ULL;
+                live.push_back({b, 0, req});
+                if (req < kPoolSize) {
+                    FreeBlockRaw rem{};
+                    rem.backing = b;
+                    rem.start = req;
+                    rem.end = kPoolSize;
+                    refInsert(rem);
+                    idx.insertAndCoalesce(rem);
+                }
+            }
+        } else {
+            std::size_t const pick = static_cast<std::size_t>(rng() % live.size());
+            auto const a = live[pick];
+            live[pick] = live.back();
+            live.pop_back();
+            FreeBlockRaw freed{};
+            freed.backing = a.backing;
+            freed.start = a.start;
+            freed.end = a.end;
+
+            FreeBlockRaw neighbors[2]{};
+            std::size_t nCount = 0;
+            bool const fullReclaim = idx.extractNeighborsIfFullReclaim(freed, kPoolSize, neighbors, nCount, 2);
+            refInsert(freed);
+            // Check if reference also merged to full pool size
+            auto refIt = std::find_if(refVec.begin(), refVec.end(), [&](FreeBlockRaw const& x) {
+                return x.backing == a.backing && x.size() == kPoolSize;
+            });
+            bool const refFull = (refIt != refVec.end());
+            if (fullReclaim != refFull) { allMatched = false; break; }
+            if (fullReclaim) {
+                ++reclaimHits;
+                refVec.erase(refIt);
+            } else {
+                idx.insertAndCoalesce(freed);
+            }
+        }
+        if (idx.size() != refVec.size()) { allMatched = false; break; }
+    }
+    CHECK(allMatched);
+    CHECK(idx.size() == refVec.size());
+
+    // Drain every remaining live allocation and verify full reclaim clears both structures to 0
+    while (!live.empty()) {
+        auto const a = live.back();
+        live.pop_back();
+        FreeBlockRaw freed{};
+        freed.backing = a.backing;
+        freed.start = a.start;
+        freed.end = a.end;
+        FreeBlockRaw neighbors[2]{};
+        std::size_t nCount = 0;
+        if (idx.extractNeighborsIfFullReclaim(freed, kPoolSize, neighbors, nCount, 2)) {
+            ++reclaimHits;
+        } else {
+            idx.insertAndCoalesce(freed);
+        }
+    }
+    CHECK(idx.empty());
+    CHECK(reclaimHits > 0);
 }
 
 } // namespace
@@ -1189,11 +1435,14 @@ int main() {
     testCache();
     testCategories();
     testConfig();
+    testAdaptivePerformance();
     testCommands();
     testBench();
+    testTickBench();
     testOcclusionEquivalence();
     runOcclusionBenchmark();
     testBehindCameraAndVisualsConfig();
+    testSubAllocIndex();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -1,0 +1,53 @@
+{
+    __meta__ = {
+        version = "1.0"
+    },
+    ["android|arm64-v8a"] = {
+        ["cmake#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "bf960ba191cf19d413a5765b3ef43493b6dd0449",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "4.5.1"
+        },
+        ["fmt#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "bf960ba191cf19d413a5765b3ef43493b6dd0449",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "12.2.1"
+        },
+        ["ninja#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "bf960ba191cf19d413a5765b3ef43493b6dd0449",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "v1.13.2"
+        },
+        ["nlohmann_json v3.12.0#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "bf960ba191cf19d413a5765b3ef43493b6dd0449",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "v3.12.0"
+        },
+        ["preloader#f56260b5"] = {
+            branch = "@default",
+            version = "@default"
+        }
+    },
+    ["windows|x64"] = {
+        ["nlohmann_json v3.12.0#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "bf960ba191cf19d413a5765b3ef43493b6dd0449",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "v3.12.0"
+        }
+    }
+}

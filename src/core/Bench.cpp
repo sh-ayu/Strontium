@@ -88,6 +88,37 @@ std::optional<std::string> Bench::frame(Clock::time_point now) {
     return std::nullopt;
 }
 
+void TickBench::transition(Bench::Phase next, Bench::Clock::time_point now) {
+    using Phase = Bench::Phase;
+    if (mPhase == Phase::MeasureOff || mPhase == Phase::MeasureOn) {
+        auto& side = mPhase == Phase::MeasureOff ? mOff : mOn;
+        side.seconds += std::chrono::duration<double>(now - mStart).count();
+        if (side.count == mStartCount) mMissing = true;
+    }
+    mPhase = next;
+    mStart = now;
+    mStartCount = next == Phase::MeasureOff ? mOff.count : mOn.count;
+}
+
+void TickBench::completed(double milliseconds) {
+    if (mPhase != Bench::Phase::MeasureOff && mPhase != Bench::Phase::MeasureOn) return;
+    auto& side = mPhase == Bench::Phase::MeasureOff ? mOff : mOn;
+    ++side.count;
+    side.totalMs += milliseconds;
+}
+
+std::string TickBench::report() const {
+    if (mMissing || !mOff.count || !mOn.count || mOff.seconds <= 0 || mOn.seconds <= 0) {
+        return "Local TPS unavailable: no server ticks in one or more intervals.";
+    }
+    char buffer[256];
+    std::snprintf(buffer, sizeof buffer,
+                  "Local server: OFF %.2f TPS (%.2f ms/level tick, %llu ticks) | ON %.2f TPS (%.2f ms/level tick, %llu ticks)",
+                  mOff.count / mOff.seconds, mOff.totalMs / mOff.count, static_cast<unsigned long long>(mOff.count),
+                  mOn.count / mOn.seconds, mOn.totalMs / mOn.count, static_cast<unsigned long long>(mOn.count));
+    return buffer;
+}
+
 std::string formatRounds(std::vector<double> const& off, std::vector<double> const& on) {
     std::string out = " | rounds";
     char buffer[32];

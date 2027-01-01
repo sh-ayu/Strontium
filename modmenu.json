@@ -48,6 +48,94 @@
           },
           {
             "title": {
+              "en_US": "Adaptive Performance",
+              "ja_JP": "Adaptive Performance（自動負荷調整）",
+              "zh_CN": "自适应性能",
+              "zh_TW": "自適應效能"
+            },
+            "options": [
+              {
+                "key": "adaptivePerformance.enabled",
+                "label": {
+                  "en_US": "Enable Adaptive Performance",
+                  "ja_JP": "Adaptive Performance を有効にする",
+                  "zh_CN": "启用自适应性能",
+                  "zh_TW": "啟用自適應效能"
+                },
+                "description": {
+                  "en_US": "Reduces load while FPS is low and restores your settings as FPS recovers.",
+                  "ja_JP": "FPS が低い間だけ描画負荷を下げ、回復すると元の設定に戻します。",
+                  "zh_CN": "帧率低时降低渲染负载，恢复后还原设置。",
+                  "zh_TW": "幀率低時降低繪製負載，恢復後還原設定。"
+                }
+              },
+              {
+                "key": "adaptivePerformance.targetFPS",
+                "label": {
+                  "en_US": "Target FPS (15–500)",
+                  "ja_JP": "目標 FPS（15～500）",
+                  "zh_CN": "目标 FPS（15–500）",
+                  "zh_TW": "目標 FPS（15–500）"
+                }
+              },
+              {
+                "key": "adaptivePerformance.maxLevel",
+                "label": {
+                  "en_US": "Maximum reduction level (0–4)",
+                  "ja_JP": "負荷軽減レベルの上限（0～4）",
+                  "zh_CN": "最高降载等级（0–4）",
+                  "zh_TW": "最高降載等級（0–4）"
+                }
+              },
+              {
+                "key": "adaptivePerformance.adjustFoliage",
+                "label": {
+                  "en_US": "Adjust foliage LOD",
+                  "ja_JP": "草木の詳細描画距離を調整",
+                  "zh_CN": "调整植被细节距离",
+                  "zh_TW": "調整植被細節距離"
+                }
+              },
+              {
+                "key": "adaptivePerformance.adjustParticles",
+                "label": {
+                  "en_US": "Adjust particle distance",
+                  "ja_JP": "パーティクルの描画距離を調整",
+                  "zh_CN": "调整粒子距离",
+                  "zh_TW": "調整粒子距離"
+                }
+              },
+              {
+                "key": "adaptivePerformance.adjustAnimations",
+                "label": {
+                  "en_US": "Reduce mob animation frequency",
+                  "ja_JP": "Mob のアニメーション頻度を調整",
+                  "zh_CN": "调整生物动画频率",
+                  "zh_TW": "調整生物動畫頻率"
+                }
+              },
+              {
+                "key": "adaptivePerformance.adjustEntityDistance",
+                "label": {
+                  "en_US": "Adjust mob and item distance",
+                  "ja_JP": "Mob とアイテムの描画距離を調整",
+                  "zh_CN": "调整生物和物品距离",
+                  "zh_TW": "調整生物和物品距離"
+                }
+              },
+              {
+                "key": "adaptivePerformance.adjustTerrainDistance",
+                "label": {
+                  "en_US": "Adjust terrain draw distance",
+                  "ja_JP": "地形の描画距離を調整",
+                  "zh_CN": "调整地形渲染距离",
+                  "zh_TW": "調整地形繪製距離"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
               "en_US": "Entities",
               "ja_JP": "エンティティ",
               "zh_CN": "实体",
@@ -178,6 +266,30 @@
                   "ja_JP": "近い順にN体だけ描画し、遠い個体を省きます（自分・騎乗物・保護対象は除く／Mob密集・低スペックPC向け）",
                   "zh_CN": "仅按距离由近到远渲染前N个实体（不含自身、坐骑及保护对象），适合刷怪塔与低配电脑",
                   "zh_TW": "僅依距離由近至遠渲染前N個實體（不含自身、坐騎及保護對象），適合刷怪塔與低配電腦"
+                }
+              },
+              {
+                "key": "entityCulling.animationThrottle",
+                "label": {
+                  "en_US": "Throttle distant / crowded mob animations",
+                  "ja_JP": "遠方・密集時のMobアニメーションを間引く",
+                  "zh_CN": "降低远处及密集生物的动画更新频率",
+                  "zh_TW": "降低遠處及密集生物的動畫更新頻率"
+                },
+                "description": {
+                  "en_US": "Updates animations every 2-4 frames for distant or heavily crowded mobs while keeping smooth per-frame movement",
+                  "ja_JP": "移動は毎フレーム滑らかなまま、遠方や大量密集時のMobアニメーション評価を2〜4フレームに1回へ間引きます",
+                  "zh_CN": "保持每帧平滑移动，仅将远处或大量聚集生物的动画计算降频至每2-4帧一次",
+                  "zh_TW": "保持每幀平滑移動，僅將遠處或大量聚集生物的動畫計算降頻至每2-4幀一次"
+                }
+              },
+              {
+                "key": "entityCulling.animationThrottleDistance",
+                "label": {
+                  "en_US": "Animation throttle start distance (blocks, 0 = all)",
+                  "ja_JP": "アニメーション間引き開始距離（ブロック、0で全距離）",
+                  "zh_CN": "动画降频起始距离（方块，0为全距离）",
+                  "zh_TW": "動畫降頻起始距離（方塊，0為全距離）"
                 }
               }
             ]
@@ -386,15 +498,15 @@
                 "key": "terrain.foliageDistance",
                 "label": {
                   "en_US": "Foliage / grass layer distance in blocks (0 = off, 32-256)",
-                  "ja_JP": "遠方の草花・葉レイヤーの描画上限（ブロック、0で無効）",
-                  "zh_CN": "远处草花与树叶层渲染上限（方块，0为关闭）",
-                  "zh_TW": "遠處草花與樹葉層渲染上限（方塊，0為關閉）"
+                  "ja_JP": "遠方の草花レイヤーの描画上限（ブロック、0で無効）",
+                  "zh_CN": "远处草花层渲染上限（方块，0为关闭）",
+                  "zh_TW": "遠處草花層渲染上限（方塊，0為關閉）"
                 },
                 "description": {
-                  "en_US": "Skips alpha-tested grass, flowers and leaves beyond N blocks while keeping opaque terrain and water intact",
-                  "ja_JP": "地面や水はそのまま残し、Nブロック以遠の草・花・葉レイヤーだけ省いて平地の負荷を下げます",
-                  "zh_CN": "保留不透明地形与水面，仅跳过N方块以外的草、花与树叶层以减轻平地负载",
-                  "zh_TW": "保留不透明地形與水面，僅跳過N方塊以外的草、花與樹葉層以減輕平地負載"
+                  "en_US": "Skips alpha-tested grass and flowers beyond N blocks while keeping opaque terrain, tree leaves and water intact",
+                  "ja_JP": "地面・木の葉・水はそのまま残し、Nブロック以遠の草・花レイヤーだけ省いて平地の負荷を下げます",
+                  "zh_CN": "保留不透明地形、树叶与水面，仅跳过N方块以外的草与花层以减轻平地负载",
+                  "zh_TW": "保留不透明地形、樹葉與水面，僅跳過N方塊以外的草與花層以減輕平地負載"
                 }
               }
             ]
@@ -466,6 +578,21 @@
                   "ja_JP": "EcoQoSによる減速を防ぎます",
                   "zh_CN": "防止 EcoQoS 导致游戏降频减速",
                   "zh_TW": "防止 EcoQoS 導致遊戲降頻減速"
+                }
+              },
+              {
+                "key": "system.fastGpuSubAllocator",
+                "label": {
+                  "en_US": "Fast GPU vertex sub-allocator (experimental)",
+                  "ja_JP": "GPU頂点バッファの高速サブアロケータ（実験的）",
+                  "zh_CN": "高速 GPU 顶点缓冲子分配器（实验性）",
+                  "zh_TW": "高速 GPU 頂點緩衝子分配器（實驗性）"
+                },
+                "description": {
+                  "en_US": "Replaces O(M) linear scans and memmove in the vertex buffer pool with an O(log M) index (no visual change)",
+                  "ja_JP": "頂点バッファプールのO(M)線形探索とmemmoveをO(log M)インデックスへ置き換えます（画質変化なし）",
+                  "zh_CN": "用 O(log M) 索引替换顶点缓冲池中的 O(M) 线性扫描与 memmove（画质完全不变）",
+                  "zh_TW": "以 O(log M) 索引取代頂點緩衝池中的 O(M) 線性掃描與 memmove（畫質完全不變）"
                 }
               }
             ]

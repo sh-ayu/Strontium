@@ -15,11 +15,15 @@ void clampDistance(int& value) {
 
 void sanitize(ConfigData& config) {
     config.version = 1;
+    config.adaptivePerformance.targetFPS = std::clamp(config.adaptivePerformance.targetFPS, 15, 500);
+    config.adaptivePerformance.maxLevel = std::clamp(config.adaptivePerformance.maxLevel, 0, 4);
     clampDistance(config.entityCulling.mobDistance);
     clampDistance(config.entityCulling.itemDistance);
     clampDistance(config.entityCulling.projectileDistance);
     clampDistance(config.entityCulling.playerDistance);
     config.entityCulling.maxVisibleEntities = std::clamp(config.entityCulling.maxVisibleEntities, 0, 512);
+    config.entityCulling.animationThrottleDistance =
+        std::clamp(config.entityCulling.animationThrottleDistance, 0, 128);
     config.blockEntityCulling.maxDistance = std::clamp(config.blockEntityCulling.maxDistance, 8, 1024);
     clampDistance(config.particleCulling.maxDistance);
     config.occlusion.maxDistance = std::clamp(config.occlusion.maxDistance, 8, 256);

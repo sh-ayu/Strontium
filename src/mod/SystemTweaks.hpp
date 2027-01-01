@@ -7,5 +7,7 @@ bool setPowerThrottlingDisabled(bool disabled);
 
 // Win32 id of the calling thread.
 unsigned long currentThreadId();
+bool gameInForeground();
+double foregroundRefreshRate();
 
 } // namespace sr

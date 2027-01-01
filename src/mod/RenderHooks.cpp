@@ -99,6 +99,8 @@ struct OcclusionState {
 CameraFrustum gFrustum{};
 Vec3d gFrustumEye{};
 std::uint64_t gFrustumFrame = 0;
+std::size_t gLastVisibleQueueCount = 0;
+std::uint64_t gLastVisibleQueueFrame = 0;
 
 CameraFrustum buildCameraFrustum(LevelRendererCamera const& camera, Vec3d const& eye) {
     auto const& cam = raw(camera.mWorldSpaceCamera);
@@ -622,6 +624,8 @@ LL_TYPE_INSTANCE_HOOK(
         if (!gQueueLayoutBad.load(std::memory_order_relaxed)) {
             auto& pending = raw(mActorRenderQueue);
             if (pending.keys().size() == pending.values().size()) {
+                gLastVisibleQueueCount = pending.keys().size();
+                gLastVisibleQueueFrame = runtime().frame.load(std::memory_order_relaxed);
                 for (auto&& [actor, context] : pending) {
                     bool const ours = context == ShadowContext::ShadowOnly && gQueueSwitched.contains(actor.get());
                     if (ours) context = ShadowContext::FullDraw;
@@ -765,6 +769,8 @@ LL_TYPE_INSTANCE_HOOK(
             }
         }
     }
+    gLastVisibleQueueCount = keys.size() >= next.size() ? (keys.size() - next.size()) : 0;
+    gLastVisibleQueueFrame = runtime().frame.load(std::memory_order_relaxed);
     switched.swap(next);
     gQueueSkyDark.swap(nextDark);
 }
@@ -954,6 +960,13 @@ bool shouldSkipBatchAdd(Actor const* actor) {
         return settings->config.entityCulling.skipUnlitInVibrantVisuals && gQueueSkyDark.contains(actor)
             && gQueueSwitched.contains(actor);
     return gQueueSwitched.contains(actor);
+}
+
+WorldPassInfo currentWorldPassInfo() {
+    if (!tWorldContext || !onGameThread()) return {};
+    auto const frame = runtime().frame.load(std::memory_order_relaxed);
+    std::size_t const visible = (frame <= gLastVisibleQueueFrame + 1) ? gLastVisibleQueueCount : 0;
+    return {true, gFrustumEye.x, gFrustumEye.y, gFrustumEye.z, visible};
 }
 
 void requestCacheReset() { gOcclusion.resetRequested.store(true, std::memory_order_relaxed); }

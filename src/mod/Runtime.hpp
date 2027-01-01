@@ -41,6 +41,8 @@ struct Counters {
     Counter batchSkipped, nativeShadowEntries, queueSkyDark;
     Counter nameTagsCulled;
     Counter terrainChunksTotal, terrainSkippedVertical, terrainSkippedDistance, terrainSkippedFoliage;
+    Counter animChecked, animSkipped;
+    Counter gpuAllocHits, gpuAllocMisses, gpuFreeFast, gpuFreeReclaim;
 };
 
 // UI functions timed twice: outermost (includes every other mod's hook on that function) and
@@ -71,6 +73,8 @@ struct StatsSnapshot {
     std::uint64_t batchSkipped = 0, nativeShadowEntries = 0, queueSkyDark = 0;
     std::uint64_t nameTagsCulled = 0;
     std::uint64_t terrainChunksTotal = 0, terrainSkippedVertical = 0, terrainSkippedDistance = 0, terrainSkippedFoliage = 0;
+    std::uint64_t animChecked = 0, animSkipped = 0;
+    std::uint64_t gpuAllocHits = 0, gpuAllocMisses = 0, gpuFreeFast = 0, gpuFreeReclaim = 0;
 };
 
 // Which part of the frame the game thread is in, set by the timing hooks (ProfileHooks.cpp) and
@@ -142,15 +146,46 @@ void allowTerrainQueueHook();
 bool uninstallTerrainQueueHook();
 std::string terrainQueueHookStatus();
 bool terrainQueueHookInstalled();
+// Optional entity animation throttling hook (AnimThrottleHook.cpp).
+struct WorldPassInfo {
+    bool        active = false;
+    double      eyeX = 0, eyeY = 0, eyeZ = 0;
+    std::size_t visibleActors = 0;
+};
+WorldPassInfo currentWorldPassInfo();
+void ensureAnimThrottleHook();
+void allowAnimThrottleHook();
+bool uninstallAnimThrottleHook();
+std::string animThrottleHookStatus();
+bool animThrottleHookInstalled();
+// Optional O(log M) GPU vertex sub-allocator hook (GpuSubAllocHook.cpp).
+void ensureGpuSubAllocHook();
+void allowGpuSubAllocHook();
+bool uninstallGpuSubAllocHook();
+std::string gpuSubAllocHookStatus();
+bool gpuSubAllocHookInstalled();
 // Arke with a shader pack enabled (ArkeGuard.cpp); polled by the config watcher thread.
 void pollArkeState();
 bool arkeShadersActive();
 
+// Tracks threads currently inside any Strontium hook so disable() can drain before unhooking.
+// Uses a per-thread nesting depth so inner hot-path hooks (e.g. _addToRenderChunkQueue, called
+// ~15k-20k times/frame inside queueChunk / MinecraftGame::update) avoid redundant atomic RMWs.
 struct InFlight {
-    InFlight() { runtime().inFlight.fetch_add(1, std::memory_order_acq_rel); }
-    ~InFlight() { runtime().inFlight.fetch_sub(1, std::memory_order_acq_rel); }
+    InFlight() {
+        if (depth()++ == 0) runtime().inFlight.fetch_add(1, std::memory_order_acq_rel);
+    }
+    ~InFlight() {
+        if (--depth() == 0) runtime().inFlight.fetch_sub(1, std::memory_order_acq_rel);
+    }
     InFlight(InFlight const&) = delete;
     InFlight& operator=(InFlight const&) = delete;
+
+private:
+    static std::uint32_t& depth() {
+        static thread_local std::uint32_t d = 0;
+        return d;
+    }
 };
 
 } // namespace sr

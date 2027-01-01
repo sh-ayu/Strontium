@@ -29,6 +29,11 @@ struct EntityCullingConfig {
     // cast no sun, moon or point-light shadow. On by default since 2026-12-01: in-game, shadows looked
     // the same off/on with a torch next to hidden mobs, and an unlit cave gained +10.4% FPS.
     bool skipUnlitInVibrantVisuals = true;
+    // Off by default: reduces AnimationComponent update frequency (1/2..1/4) for distant or heavily
+    // crowded visible mobs while keeping smooth per-frame position interpolation.
+    bool animationThrottle = false;
+    // Distance (blocks) beyond which animation updates step down to 1/2, 1/3, 1/4. 0 = start at 0 blocks.
+    int animationThrottleDistance = 16;
 };
 
 struct BlockEntityCullingConfig {
@@ -66,8 +71,8 @@ struct TerrainConfig {
     int maxBelowDepth = 0;
     // maxDistance skips sub-chunks farther than N blocks from the camera without unloading chunks.
     int maxDistance = 0;
-    // foliageDistance skips distant alpha-tested foliage/decoration layers (grass, flowers, leaves)
-    // beyond N blocks while keeping opaque terrain and water intact.
+    // foliageDistance skips distant alpha-tested foliage/decoration layers (grass, flowers, etc.)
+    // beyond N blocks while keeping opaque terrain, tree leaves (AlphaSeasons), and water intact.
     int foliageDistance = 0;
 };
 
@@ -85,6 +90,20 @@ struct OcclusionConfig {
 struct SystemConfig {
     // Opts the game process out of Windows EcoQoS / power throttling.
     bool disablePowerThrottling = true;
+    // Off by default: replaces the O(M) linear scan + memmove in the GPU vertex buffer sub-allocator
+    // with an O(log M) best-fit & coalescing index (no visual change, verified by version & bytes).
+    bool fastGpuSubAllocator = false;
+};
+
+struct AdaptivePerformanceConfig {
+    bool enabled = false;
+    int targetFPS = 120;
+    int maxLevel = 3;
+    bool adjustFoliage = true;
+    bool adjustParticles = true;
+    bool adjustAnimations = true;
+    bool adjustEntityDistance = false;
+    bool adjustTerrainDistance = false;
 };
 
 struct ConfigData {
@@ -98,6 +117,7 @@ struct ConfigData {
     TerrainConfig terrain;
     OcclusionConfig occlusion;
     SystemConfig system;
+    AdaptivePerformanceConfig adaptivePerformance;
 };
 
 // Clamps every field to a supported range.
