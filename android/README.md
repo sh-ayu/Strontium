@@ -15,7 +15,7 @@ Tested on one phone so far (Xiaomi 13T). Other phones are untested.
 
 ## What to expect
 
-Measured on a Xiaomi 13T (Mali GPU, game limit 120 FPS), standing still in a snowy forest, with the built-in test:
+**Up to +33 % FPS** (three runs: +22.5 %, +25.2 % and +33.0 %). The table shows the lowest of them. Measured on a Xiaomi 13T (Mali GPU, game limit 120 FPS), standing still in a snowy forest, with the built-in test:
 
 | | Off | On | Change |
 | --- | ---: | ---: | ---: |
@@ -23,7 +23,7 @@ Measured on a Xiaomi 13T (Mali GPU, game limit 120 FPS), standing still in a sno
 | 1 % low | 50.7 FPS | 74.6 FPS | +47 % |
 | Frames of 16.7 ms or longer | 139 | 0 | |
 
-The render size was the same in a separate test of the GPU sync option alone (95.2 → 119.2 FPS), so the gain does not come from lower quality. This is one phone and one scene. Phones whose GPU driver does not pause here will gain less, and then mostly where many mobs are around. Use the built-in A/B test rather than the FPS counter to judge, because FPS changes by itself from minute to minute.
+The render size was the same in a separate test of the GPU sync option alone (95.2 → 119.2 FPS), so the gain does not come from lower quality. This is one phone in one world. Phones whose GPU driver does not pause here will gain less, and then mostly where many mobs are around. Use the built-in A/B test rather than the FPS counter to judge, because FPS changes by itself from minute to minute.
 
 - **Recommended settings**: the game's blocking GPU timing check is skipped. Mobs beyond 64 blocks, items beyond 40, projectiles beyond 48 and mobs outside the view are skipped. Shadows of skipped mobs may disappear. Players are never skipped.
 - **Render scale** (50–100 %) only helps when the GPU is the limit. Text gets blurry too. On a Xiaomi 13T, 50 % made no difference in a snowy forest.
@@ -55,7 +55,7 @@ The render size was the same in a separate test of the GPU sync option alone (95
 
 ### 効果の目安
 
-Xiaomi 13T（Mali GPU、ゲームの上限120 FPS）で、雪の森に立ち止まって内蔵の A/B で測った結果です。
+**最大 +33%**（3回の計測で +22.5%、+25.2%、+33.0%）。表は、そのうち一番低かった回です。Xiaomi 13T（Mali GPU、ゲームの上限120 FPS）で、雪の森に立ち止まって内蔵の A/B で測った結果です。
 
 | | オフ | オン | 変化 |
 | --- | ---: | ---: | ---: |
@@ -63,7 +63,7 @@ Xiaomi 13T（Mali GPU、ゲームの上限120 FPS）で、雪の森に立ち止�
 | 1% Low | 50.7 FPS | 74.6 FPS | +47% |
 | 16.7ミリ秒以上かかったフレーム | 139 | 0 | |
 
-GPU の同期待ちだけを比べた別の計測（95.2 → 119.2 FPS）で、描画する解像度が同じことも確認しました。画質を下げて得た差ではありません。ただし、端末1台・1つの場面の結果です。この待ちが起きない端末では伸びが小さく、主に Mob が多い場所で効きます。
+GPU の同期待ちだけを比べた別の計測（95.2 → 119.2 FPS）で、描画する解像度が同じことも確認しました。画質を下げて得た差ではありません。ただし、端末1台・1つのワールドの結果です。この待ちが起きない端末では伸びが小さく、主に Mob が多い場所で効きます。
 FPS は何もしなくても変動するので、表示中の数字ではなく A/B の結果で判断してください。
 
 - **おすすめ設定**: ゲームの GPU 計測による待ちをなくします。64ブロックより遠い Mob、40ブロックより遠いアイテム、48ブロックより遠い飛び道具、画面に映っていない Mob を省きます。省いた Mob の影が消えることがあります。プレイヤーは省きません。
