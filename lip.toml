@@ -1,10 +1,10 @@
 format = 4
 id = "github.com/sh-ayu/Strontium"
-version = "1.0.0"
+version = "1.0.2"
 
 [info]
 name = "Strontium"
-description = "Client-side rendering optimizations for Minecraft Bedrock: entity, block entity and particle frustum/occlusion culling, plus optional terrain and foliage limits."
+description = "Client-side rendering optimizations for Minecraft Bedrock on Windows and Android: culls hidden or distant mobs, and on Android removes a GPU sync pause. Built-in A/B benchmark."
 tags = ["optimization"]
 logo = "https://raw.githubusercontent.com/sh-ayu/Strontium/main/assets/icon.png"
 
@@ -20,3 +20,15 @@ preserve = ["mods/Strontium/config/"]
 type = "zip"
 urls = ["https://{{id}}/releases/download/v{{version}}/Strontium-client-windows-x64.zip"]
 place = [{ src = "Strontium/", dest = "mods/Strontium/" }]
+
+[[variants.""]]
+side = "client"
+platform = "android-arm64"
+preserve = ["mods/Strontium/config/"]
+
+[variants."".deps]
+"github.com/LiteLDev/minecraft" = "1.26.71"
+
+[[variants."".assets]]
+type = "mcmod"
+urls = ["https://{{id}}/releases/download/v{{version}}/Strontium-android-arm64.mcmod"]

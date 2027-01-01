@@ -1,5 +1,7 @@
 # Strontium for LeviLamina
 
+**Android 版** · [使用说明与实测（英文 / 日文）](https://github.com/sh-ayu/Strontium/blob/v1.0.2/android/README.md) · 适用于 Minecraft 1.26.71.1 / ARM64 / LeviLauncher。以下内容为 Windows 版说明。
+
 [English README (README.md)](README.md) · [日本語版 README (README.ja.md)](README.ja.md)
 
 一款面向 **Minecraft: Bedrock Edition**（**LeviLamina Client 26.60.x**）的原生 C++20 客户端渲染优化模组。  

@@ -1,5 +1,7 @@
 # Strontium for LeviLamina
 
+**Android 版** · [使い方と実測値](https://github.com/sh-ayu/Strontium/blob/v1.0.2/android/README.md#日本語) · Minecraft 1.26.71.1 / ARM64 / LeviLauncher 用。以下は Windows 版の説明です。
+
 [English README (README.md)](README.md) · [简体中文 README (README.zh_CN.md)](README.zh_CN.md)
 
 **Minecraft: Bedrock Edition**（**LeviLamina Client 26.60.x**）向けのネイティブ C++20 クライアント専用軽量化 Mod です。  
