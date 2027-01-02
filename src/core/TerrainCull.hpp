@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "Config.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -54,6 +56,45 @@ inline TerrainCullReason decideTerrainSubChunk(
     }
     return TerrainCullReason::Keep;
 }
+
+struct TerrainLimits {
+    int vertical, below, minAlwaysKeptY;
+    float distance2, foliage2;
+    bool prefetch, enabled;
+
+    static float squared(int n) noexcept {
+        float const d = static_cast<float>(std::max(n, 0));
+        return d * d;
+    }
+
+    explicit TerrainLimits(TerrainConfig const& c = {}) noexcept
+        : vertical(c.maxVerticalDelta), below(c.maxBelowDepth),
+          minAlwaysKeptY(64 - 16 - std::max(0, below)),
+          distance2(squared(c.maxDistance)), foliage2(squared(c.foliageDistance)),
+          prefetch(c.prefetchChunk),
+          enabled(prefetch || vertical > 0 || below > 0 || distance2 > 0 || foliage2 > 0) {}
+
+    template<class ChunkY, class EyeY, class Distance>
+    TerrainCullReason decide(ChunkY chunkY, EyeY eyeY, Distance distance) const {
+        if (vertical > 0 || below > 0) {
+            auto const y = chunkY();
+            // The underground cutoff never rises above sea level minus below.
+            if (vertical > 0 || y < minAlwaysKeptY) {
+                auto reason = decideTerrainSubChunk(y, eyeY(), 0, vertical, below, 0);
+                if (reason != TerrainCullReason::Keep) return reason;
+            }
+        }
+        if (distance2 > 0) {
+            float const d = distance();
+            if (d > distance2 && std::isfinite(d)) return TerrainCullReason::Distance;
+        }
+        return TerrainCullReason::Keep;
+    }
+
+    float clampLod(float original) const noexcept {
+        return foliage2 > 0 && foliage2 < original && std::isfinite(original) ? foliage2 : original;
+    }
+};
 
 // Returns true when an alpha-tested foliage/decoration layer (grass, flowers, leaves) is farther
 // than `foliageDistance` blocks from the camera. Opaque terrain and water layers are never culled.

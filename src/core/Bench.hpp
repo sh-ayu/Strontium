@@ -10,6 +10,34 @@
 
 namespace sr {
 
+// One request per launch. Only consecutive foreground HUD frames qualify.
+struct AutoBench {
+    using Clock = std::chrono::steady_clock;
+    bool armed = false;
+    std::optional<Clock::time_point> since;
+    bool ready(Clock::time_point now, bool gameplay) {
+        if (!armed || !gameplay) {
+            since.reset();
+            return false;
+        }
+        if (!since) since = now;
+        if (now - *since < std::chrono::seconds(10)) return false;
+        armed = false;
+        return true;
+    }
+};
+
+struct BenchFocus {
+    std::uint64_t frames = 0, foreground = 0, losses = 0;
+    bool previous = true;
+    void observe(bool active) {
+        ++frames;
+        if (active) ++foreground;
+        if (previous && !active) ++losses;
+        previous = active;
+    }
+};
+
 struct FrameSummary {
     std::size_t frames = 0;
     double seconds = 0;

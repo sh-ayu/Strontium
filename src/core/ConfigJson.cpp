@@ -16,12 +16,12 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BlockEntityCullingConfig, enable
                                                 maxDistance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ParticleCullingConfig, enabled, maxDistance, disableAll)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(VisualsConfig, disableRainEffects, disableSky, disableNameTags,
-                                                disableEntityEffects)
+                                                disableEntityEffects, batchInventoryHud, batchHud, batchNeat)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TerrainConfig, maxVerticalDelta, maxBelowDepth, maxDistance,
-                                                foliageDistance)
+                                                foliageDistance, prefetchChunk)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OcclusionConfig, maxDistance, visibleRecheckFrames,
-                                                blockLookupBudget, actorMargin)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SystemConfig, disablePowerThrottling, fastGpuSubAllocator)
+                                                blockLookupBudget, actorMargin, reuseBlockers)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SystemConfig, disablePowerThrottling, fastGpuSubAllocator, prefetchBacking)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AdaptivePerformanceConfig, enabled, targetFPS, maxLevel,
                                                 adjustFoliage, adjustParticles, adjustAnimations,
                                                 adjustEntityDistance, adjustTerrainDistance)

@@ -32,7 +32,6 @@
 #include <mc/world/level/block/actor/BlockActorType.h>
 #include <mc/world/level/block/actor/component/IVanillaRenderBlockActorComponent.h>
 
-#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <optional>
@@ -43,12 +42,6 @@ using llcompat::raw;
 
 namespace sr {
 namespace {
-
-using Clock = std::chrono::steady_clock;
-
-std::uint64_t nanosSince(Clock::time_point start) {
-    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
-}
 
 // The context of the world view currently being drawn on this thread. Entity and block entity
 // draws with any other context (inventory paper doll, trade screen, other passes) are left alone.
@@ -203,19 +196,20 @@ bool occlusionUsable(BlockSource const& region, Vec3d const& eye, std::uint64_t 
     return !gOcclusion.cameraInsideBlock;
 }
 
+// Bounded, game-thread only. Collisions are harmless: geometry and blockers
+// are validated independently of the actor identity.
+std::array<BlockerBucket, 512> gProofs;
 template <class Key>
 bool occlusionVisible(OcclusionCache<Key>& cache, Key key, BlockSource const& region, Vec3d const& eye,
                       Box const& box, double distSq, Settings const& settings, std::uint64_t frame) {
     auto& counters = runtime().counters;
     return cache.visible(key, frame, settings.config.occlusion.visibleRecheckFrames, [&] {
         int const before = gOcclusion.budget;
-        auto const result = testBox(
-            eye,
-            box,
-            [&](int x, int y, int z) { return isOccluder(region, x, y, z); },
-            gOcclusion.budget,
-            adaptiveBoxSpacing(distSq)
-        );
+        auto lookup = [&](int x, int y, int z) { return isOccluder(region, x, y, z); };
+        auto const spacing = adaptiveBoxSpacing(distSq);
+        auto const result = settings.config.occlusion.reuseBlockers
+            ? gProofs[std::hash<Key>{}(key) % gProofs.size()].check(eye, box, lookup, gOcclusion.budget, spacing)
+            : testBox<true>(eye, box, lookup, gOcclusion.budget, spacing);
         counters.rayLookups.add(static_cast<std::uint64_t>(before - gOcclusion.budget));
         if (result == Visibility::Unknown) counters.budgetExhausted.add();
         return result;
@@ -296,10 +290,7 @@ bool shouldSkipActor(BaseActorRenderContext const& context, Actor& actor) {
         return false;
     }
     counters.actorsSeen.add();
-    struct Charge {
-        Clock::time_point start = Clock::now();
-        ~Charge() { runtime().counters.checkNs.add(nanosSince(start)); }
-    } charge;
+    StatsTimer charge(counters.checkNs);
     auto const eye = cameraOf(context);
     if (!eye) return false;
     switch (decideActor(*eye, nullptr, actor, *settings, [] { return true; })) {
@@ -323,10 +314,9 @@ void drawActor(BaseActorRenderContext& context, Actor& actor, Origin&& origin) {
     struct Reset {
         ~Reset() { tInsideActorDraw = false; }
     } reset;
-    auto const started = Clock::now();
-    origin();
     auto& counters = runtime().counters;
-    counters.actorDrawNs.add(nanosSince(started));
+    StatsTimer timer(counters.actorDrawNs);
+    origin();
     counters.actorDrawCount.add();
 }
 
@@ -393,10 +383,7 @@ bool shouldSkipBlockActor(BaseActorRenderContext const& context, BlockSource con
         return false;
     }
     counters.blocksSeen.add();
-    struct Charge {
-        Clock::time_point start = Clock::now();
-        ~Charge() { runtime().counters.checkNs.add(nanosSince(start)); }
-    } charge;
+    StatsTimer charge(counters.checkNs);
 
     auto const eye = cameraOf(context);
     if (!eye) return false;
@@ -599,9 +586,8 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     InFlight guard;
     {
-        auto const started = Clock::now();
+        StatsTimer timer(runtime().counters.queueBuildNs);
         origin(parameters);
-        runtime().counters.queueBuildNs.add(nanosSince(started));
     }
     auto const* settings = activeSettings();
     if (!onGameThread()) return;
@@ -641,10 +627,7 @@ LL_TYPE_INSTANCE_HOOK(
         return;
     }
     auto& counters = runtime().counters;
-    struct Charge {
-        Clock::time_point start = Clock::now();
-        ~Charge() { runtime().counters.checkNs.add(nanosSince(start)); }
-    } charge;
+    StatsTimer charge(counters.checkNs);
     auto& queue = raw(mActorRenderQueue);
     // Layout check: keys and values are parallel vectors. If they ever disagree, the SDK layout
     // does not match this game build, so queue filtering stops for the rest of the session.
@@ -804,9 +787,8 @@ LL_TYPE_INSTANCE_HOOK(
             gCamera.publish(*eye, frustum, frame);
         }
     }
-    auto const started = Clock::now();
+    StatsTimer timer(runtime().counters.worldPassNs);
     origin(context, renderObj, client);
-    runtime().counters.worldPassNs.add(nanosSince(started));
 }
 
 template <class Hook>

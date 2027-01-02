@@ -57,6 +57,9 @@ struct VisualsConfig {
     bool disableRainEffects = false;
     // Off by default: skips sky rendering in LevelRendererCamera::renderSky.
     bool disableSky = false;
+    bool batchInventoryHud = false;
+    bool batchHud = false;
+    bool batchNeat = false;
     // Off by default: skips entity name tag text extraction in ActorRenderDispatcher::extractRenderTextObjects.
     bool disableNameTags = false;
     // Off by default: skips entity effects pass in LevelRendererPlayer::$renderEntityEffects.
@@ -74,6 +77,7 @@ struct TerrainConfig {
     // foliageDistance skips distant alpha-tested foliage/decoration layers (grass, flowers, etc.)
     // beyond N blocks while keeping opaque terrain, tree leaves (AlphaSeasons), and water intact.
     int foliageDistance = 0;
+    bool prefetchChunk = false;
 };
 
 struct OcclusionConfig {
@@ -85,6 +89,7 @@ struct OcclusionConfig {
     int blockLookupBudget = 30000;
     // Extra blocks added around an actor's hitbox, for models that extend past it.
     double actorMargin = 1.0;
+    bool reuseBlockers = false;
 };
 
 struct SystemConfig {
@@ -93,6 +98,7 @@ struct SystemConfig {
     // Off by default: replaces the O(M) linear scan + memmove in the GPU vertex buffer sub-allocator
     // with an O(log M) best-fit & coalescing index (no visual change, verified by version & bytes).
     bool fastGpuSubAllocator = false;
+    bool prefetchBacking = false;
 };
 
 struct AdaptivePerformanceConfig {

@@ -17,6 +17,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <xmmintrin.h>
 
 #include <array>
 #include <atomic>
@@ -92,41 +93,36 @@ void detour(void* camera, void* collection, void const* rci, float farDistance2,
     auto& rt = runtime();
     auto const* settings = rt.settings.load(std::memory_order_acquire);
     if (settings && settings->active && !rt.bypass.load(std::memory_order_relaxed) && rci && camera) {
-        int const maxVert = settings->config.terrain.maxVerticalDelta;
-        int const maxBelow = settings->config.terrain.maxBelowDepth;
-        int const maxDist = settings->config.terrain.maxDistance;
-        int const foliageDist = settings->config.terrain.foliageDistance;
-        if (maxVert > 0 || maxBelow > 0 || maxDist > 0 || foliageDist > 0) {
+        auto const& limits = settings->terrainLimits;
+        if (limits.enabled) {
             auto const* rciBytes = static_cast<std::uint8_t const*>(rci);
             auto const* shared = *reinterpret_cast<std::uint8_t const* const*>(rciBytes + 0x10);
             if (shared) {
-                rt.counters.terrainChunksTotal.add(1);
-                float const dist2 = *reinterpret_cast<float const*>(rciBytes);
-                if (maxVert > 0 || maxBelow > 0 || maxDist > 0) {
-                    std::int32_t chunkPosY = 0;
-                    std::memcpy(&chunkPosY, shared + 0x18, sizeof chunkPosY); // BlockPos.y at shared + 0x14 + 4
-                    double const eyeY = static_cast<double>(
-                        raw(static_cast<LevelRendererCamera const*>(camera)->mCameraPos).y
-                    );
-                    auto const reason = decideTerrainSubChunk(chunkPosY, eyeY, dist2, maxVert, maxBelow, maxDist);
-                    if (reason == TerrainCullReason::Vertical) {
-                        rt.counters.terrainSkippedVertical.add(1);
-                        return;
-                    }
-                    if (reason == TerrainCullReason::Distance) {
-                        rt.counters.terrainSkippedDistance.add(1);
-                        return;
-                    }
+                // Only hint the current entry. No pointer survives this call.
+                if (limits.prefetch) {
+                    _mm_prefetch(reinterpret_cast<char const*>(shared + 0x14), _MM_HINT_T0);
                 }
-                if (foliageDist > 0 && std::isfinite(farDistance2)) {
-                    float const limit2 = static_cast<float>(foliageDist) * static_cast<float>(foliageDist);
-                    if (limit2 < farDistance2) {
-                        if (std::isfinite(dist2) && dist2 > limit2 && dist2 <= farDistance2) {
-                            rt.counters.terrainSkippedFoliage.add(1);
-                        }
-                        farDistance2 = limit2;
-                    }
+                bool const stats = statsEnabled();
+                if (stats) rt.counters.terrainChunksTotal.add();
+                auto distance = [&] { return *reinterpret_cast<float const*>(rciBytes); };
+                auto chunkY = [&] {
+                    std::int32_t y;
+                    std::memcpy(&y, shared + 0x18, sizeof y);
+                    return y;
+                };
+                auto eyeY = [&] { return raw(static_cast<LevelRendererCamera const*>(camera)->mCameraPos).y; };
+                auto const reason = limits.decide(chunkY, eyeY, distance);
+                if (reason != TerrainCullReason::Keep) {
+                    if (reason == TerrainCullReason::Vertical) rt.counters.terrainSkippedVertical.add();
+                    else rt.counters.terrainSkippedDistance.add();
+                    return;
                 }
+                float const lod = limits.clampLod(farDistance2);
+                if (stats && lod < farDistance2) {
+                    float const d = distance();
+                    if (d > lod && d <= farDistance2) rt.counters.terrainSkippedFoliage.add();
+                }
+                farDistance2 = lod;
             }
         }
     }

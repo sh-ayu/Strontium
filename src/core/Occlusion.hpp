@@ -6,6 +6,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstddef>
+#include <type_traits>
 #include <limits>
 #include <utility>
 
@@ -402,8 +404,9 @@ inline double adaptiveBoxSpacing(double distSq) noexcept {
 // spacing the grid is finer than one block; larger spacing trades sub-block gap sensitivity at
 // long range for fewer ray lookups. Any clear ray, running out of budget, or a box too large to
 // sample keeps it visible.
-template <class IsOccluder>
-Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, int& budget, double spacing = 0.9) {
+template <bool uniqueEdges = false, class IsOccluder, class Cover = std::nullptr_t>
+Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, int& budget,
+                   double spacing = 0.9, Cover cover = nullptr) {
     if (eye.x >= box.min.x && eye.x <= box.max.x && eye.y >= box.min.y && eye.y <= box.max.y &&
         eye.z >= box.min.z && eye.z <= box.max.z) {
         return Visibility::Visible;
@@ -482,12 +485,24 @@ Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, in
         double const loU = lo[u], spanU = span[u], cU = centre[u];
         double const loV = lo[v], spanV = span[v], cV = centre[v];
 
+        // Adjacent faces sample the same edge. Only reuse an earlier face when
+        // its interpolated endpoint matches exactly (rounding can change a ray).
+        bool reuseU = false, reuseV = false;
+        if constexpr (uniqueEdges) {
+            int const end = e[axis] < bmin[axis] ? 0 : n[axis];
+            if (lo[axis] + span[axis] * end / n[axis] == face) {
+                reuseU = u < axis && active[u];
+                reuseV = v < axis && active[v];
+            }
+        }
         for (int i = 0; i <= nu; ++i) {
             double const cu = loU + spanU * i / nu;
+            if (reuseU && cu == faces[u]) continue;
             double const du = cu - cU;
             double const duSq = du * du;
             for (int j = 0; j <= nv; ++j) {
                 double const cv = loV + spanV * j / nv;
+                if (reuseV && cv == faces[v]) continue;
                 double const dv = cv - cV;
                 double const dvSq = dv * dv;
                 double distSq;
@@ -521,11 +536,134 @@ Visibility testBox(Vec3d const& eye, Box const& box, IsOccluder&& isOccluder, in
         switch (detail::castRayCore(origin, Vec3d{p.x, p.y, p.z}, ex, ey, ez, isOccluder, budget)) {
         case RayResult::Clear: return Visibility::Visible;
         case RayResult::OutOfBudget: return Visibility::Unknown;
-        case RayResult::Blocked: break;
+        case RayResult::Blocked:
+            if constexpr (!std::is_same_v<Cover, std::nullptr_t>) {
+                if (k == 0 && (count >= 8 || budget == 0) && cover()) return Visibility::Hidden;
+            }
+            break;
         }
     }
     return Visibility::Hidden;
 }
+
+// Intersect the sight cone with a slice through the first blocking voxel.
+// The whole box must lie beyond the slice's voxel layer. Project both depth
+// extremes and round outward so even a boundary-touching hole rejects it.
+template<class Lookup>
+bool coveredByLayer(Vec3d eye, Box box, Cell hit, Lookup& lookup, int& budget) {
+    double const e[] = {eye.x, eye.y, eye.z};
+    double const lo[] = {box.min.x, box.min.y, box.min.z};
+    double const hi[] = {box.max.x, box.max.y, box.max.z};
+    int cell[] = {hit.x, hit.y, hit.z};
+    int axis = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (hi[i] - lo[i] < 0.1 || std::abs(lo[i] - e[i]) > 256 || std::abs(hi[i] - e[i]) > 256)
+            return false;
+        if (std::abs(cell[i] + 0.5 - e[i]) > std::abs(cell[axis] + 0.5 - e[axis])) axis = i;
+    }
+    int const layer = cell[axis];
+    if (!((e[axis] < layer && lo[axis] >= layer + 1) ||
+          (e[axis] >= layer + 1 && hi[axis] < layer))) return false;
+    double const offset = layer + 0.5 - e[axis];
+    double const t0 = offset / (lo[axis] - e[axis]);
+    double const t1 = offset / (hi[axis] - e[axis]);
+    int const u = (axis + 1) % 3, v = (axis + 2) % 3;
+    int first[3]{}, last[3]{};
+    for (int i : {u, v}) {
+        double const a = lo[i] - e[i], b = hi[i] - e[i];
+        constexpr double pad = 1e-5;
+        first[i] = static_cast<int>(std::floor(e[i] + std::min(a*t0, a*t1) - pad));
+        last[i] = static_cast<int>(std::floor(e[i] + std::max(b*t0, b*t1) + pad));
+    }
+    auto const area = (last[u] - first[u] + 1) * (last[v] - first[v] + 1);
+    // The first ray already checked hit and recorded it in this proof.
+    // A grazing ray can hit outside the projected rectangle at mid-depth.
+    int const hitU = cell[u], hitV = cell[v];
+    bool const inside = first[u] <= hitU && hitU <= last[u] && first[v] <= hitV && hitV <= last[v];
+    if (area > 16 || area - int(inside) > budget) return false;
+    for (cell[u] = first[u]; cell[u] <= last[u]; ++cell[u]) {
+        for (cell[v] = first[v]; cell[v] <= last[v]; ++cell[v]) {
+            if (cell[u] == hitU && cell[v] == hitV) continue;
+            --budget;
+            if (!lookup(cell[0], cell[1], cell[2])) return false;
+        }
+    }
+    return true;
+}
+
+// A hidden result is a conjunction of blocked rays. Recheck every distinct
+// blocking voxel before reusing it. No world pointers survive the frame.
+class BlockerProof {
+    Vec3d origin{};
+    Box bounds{};
+    double step = 0;
+    std::array<Cell, 16> blockers{};
+    unsigned count = 0;
+    static bool same(Vec3d a, Vec3d b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+public:
+    bool matches(Vec3d const& eye, Box const& box, double spacing) const {
+        return count && step == spacing && same(origin, eye)
+            && same(bounds.min, box.min) && same(bounds.max, box.max);
+    }
+
+    template<class Lookup>
+    Visibility check(Vec3d eye, Box box, Lookup&& lookup, int& budget, double spacing) {
+        if (matches(eye, box, spacing) && budget >= int(count)) {
+            unsigned i = 0;
+            for (; i < count; ++i) {
+                auto c = blockers[i];
+                --budget;
+                if (!lookup(c.x, c.y, c.z)) break;
+            }
+            if (i == count) return Visibility::Hidden;
+        }
+        // Collect separately: visible, incomplete and oversized results must not
+        // displace another actor's proof. Old blockers are always revalidated.
+        std::array<Cell, 16> pending;
+        unsigned used = 0;
+        bool overflow = false;
+        auto record = [&](int x, int y, int z) {
+            if (!lookup(x, y, z)) return false;
+            Cell c{x, y, z};
+            if (!overflow && std::find(pending.begin(), pending.begin() + used, c) == pending.begin() + used) {
+                if (used == pending.size()) overflow = true;
+                else pending[used++] = c;
+            }
+            return true;
+        };
+        auto cover = [&] {
+            if (coveredByLayer(eye, box, pending[0], record, budget)) return true;
+            used = 1; // Discard the incomplete layer, retain the first ray's blocker.
+            overflow = false;
+            return false;
+        };
+        auto result = testBox<true>(eye, box, record, budget, spacing, cover);
+        if (!overflow && result == Visibility::Hidden) {
+            std::copy_n(pending.begin(), used, blockers.begin());
+            count = used;
+            origin = eye;
+            bounds = box;
+            step = spacing;
+        }
+        return result;
+    }
+};
+
+// Two ways per bucket. Only a complete, reusable proof makes a slot recent.
+class BlockerBucket {
+    std::array<BlockerProof, 2> proofs{};
+    unsigned recent = 0;
+public:
+    template<class Lookup>
+    Visibility check(Vec3d const& eye, Box const& box, Lookup&& lookup, int& budget, double spacing) {
+        if (budget <= 0) return Visibility::Unknown;
+        unsigned const slot = proofs[recent].matches(eye, box, spacing) ? recent : 1 - recent;
+        auto& proof = proofs[slot];
+        auto result = proof.check(eye, box, lookup, budget, spacing);
+        if (result == Visibility::Hidden && proof.matches(eye, box, spacing)) recent = slot;
+        return result;
+    }
+};
 
 inline double distanceSq(Vec3d const& a, Vec3d const& b) {
     double const x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;

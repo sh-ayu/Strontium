@@ -3,9 +3,11 @@
 #pragma once
 
 #include "core/Config.hpp"
+#include "core/TerrainCull.hpp"
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <optional>
 #include <string>
 #include <cstdint>
@@ -18,13 +20,61 @@ namespace sr {
 // Immutable once published. Replaced as a whole when the config or the master switch changes.
 struct Settings {
     ConfigData config;
+    TerrainLimits terrainLimits;
     bool active = false; // master switch (config.enabled, overridden by /stro on|off)
+};
+
+// Only stats and diagnose consume these counters. Sampling uses phase tags independently.
+inline std::atomic<bool> collectStats{false};
+inline std::atomic<bool> tagPhases{false};
+
+inline bool statsEnabled() { return collectStats.load(std::memory_order_relaxed); }
+
+// Serialized by the mod mutex. The first snapshot can include frames from before
+// the request, especially after a stall. Wait for a complete window in that case.
+struct StatsRequest {
+    using Clock = std::chrono::steady_clock;
+    void start(Clock::time_point now, std::chrono::seconds delay) {
+        requested = now;
+        due = now + delay;
+        collectStats.store(true, std::memory_order_relaxed);
+    }
+    void cancel() { collectStats.store(false, std::memory_order_relaxed); }
+    bool finishIfReady(Clock::time_point now, Clock::time_point windowStart) {
+        if (!statsEnabled() || now < due || windowStart < requested) return false;
+        cancel();
+        return true;
+    }
+
+private:
+    Clock::time_point requested{}, due{};
 };
 
 struct Counter {
     std::atomic<std::uint64_t> value{0};
-    void add(std::uint64_t n = 1) { value.fetch_add(n, std::memory_order_relaxed); }
+    void add(std::uint64_t n = 1) {
+        if (statsEnabled()) value.fetch_add(n, std::memory_order_relaxed);
+    }
     std::uint64_t take() { return value.exchange(0, std::memory_order_relaxed); }
+};
+
+struct StatsTimer {
+    using Clock = std::chrono::steady_clock;
+    explicit StatsTimer(Counter& counter) : target(statsEnabled() ? &counter : nullptr) {
+        if (target) start = Clock::now();
+    }
+    ~StatsTimer() {
+        if (target) {
+            auto const ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start);
+            target->add(static_cast<std::uint64_t>(ns.count()));
+        }
+    }
+    StatsTimer(StatsTimer const&) = delete;
+    StatsTimer& operator=(StatsTimer const&) = delete;
+
+private:
+    Counter* target;
+    Clock::time_point start;
 };
 
 struct Counters {

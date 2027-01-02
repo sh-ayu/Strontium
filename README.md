@@ -14,7 +14,7 @@ If you enjoy Strontium, a star on GitHub helps other players find it.
 ## Compatibility
 
 - **Minecraft: Bedrock Edition**: `1.26.60.5` (Windows x64)
-- **LeviLamina Client**: `26.60.x` (built against LeviLamina `26.60.8` client SDK)
+- **LeviLamina Client**: `26.60.x` (`26.60.14` or later)
 - **ModMenuBE**: Supported via bundled `modmenu.json` (`en_US`, `ja_JP`, `zh_CN`, `zh_TW`, live apply without restart)
 - **Multiplayer / External Servers**: Fully client-side. Nothing is modified in world state and commands (`/stro`, `.stro`) are intercepted locally—never sent to remote servers.
 - **Vibrant Visuals & Shaders**:
@@ -38,12 +38,19 @@ If you enjoy Strontium, a star on GitHub helps other players find it.
   - `maxBelowDepth`: Skips deep underground sub-chunks below `min(your Y, 64) - N` while keeping surface valleys, oceans, and mountains intact.
   - `maxVerticalDelta`: Skips sub-chunks farther than N blocks above/below the camera.
   - `maxDistance`: Caps terrain sub-chunk draw distance without unloading chunks.
-  - `foliageDistance`: Skips distant alpha-tested grass, flowers, and leaves layers beyond N blocks while keeping opaque terrain and water intact.
+  - `foliageDistance`: Skips distant alpha-tested grass and flowers layers beyond N blocks while keeping opaque terrain, tree leaves, and water intact.
 - **Visual Toggles** (`visuals.*` / `particleCulling.disableAll`): Optional switches to disable all particles, rain splash updates, sky rendering, entity name tags, or entity effect passes.
+- **Advanced** (edit `config.json`, then `.stro reload`):
+  - `entityCulling.animationThrottle`: Updates the animation of distant mobs less often. Movement stays smooth.
+  - `occlusion.reuseBlockers`: Re-checks the block that hid a target first when the view has not changed.
+  - `system.fastGpuSubAllocator` (experimental): Faster bookkeeping for GPU vertex buffers. Restart the game to turn it off. The hook stays active until the game exits.
+  - `terrain.prefetchChunk`, `system.prefetchBacking` (experimental): Memory prefetching only, drawing is unchanged.
 
 ---
 
-## Measured Benchmarks
+## Earlier Windows benchmarks
+
+These results predate v1.1.0. OFF and ON compare settings within the same build. They do not measure an upgrade from v1.0.2.
 
 Measured on Minecraft Bedrock `1.26.60.05` (Windows x64) using Strontium's built-in alternating benchmark (`.stro bench 30`, 6 interleaved OFF/ON rounds):
 
@@ -91,12 +98,14 @@ Both `/` and `.` prefixes work (`/stro`, `/strontium`, `.stro`, `.strontium`) an
 | `/stro on` / `/stro off` / `/stro toggle` | Temporarily toggle Strontium for this session |
 | `/stro reload` | Reload `config.json` from disk |
 | `/stro stats` | Display and log per-frame culling, timing, and RenderDragon stats |
-| `/stro bench [seconds]` | Run an alternating OFF/ON FPS benchmark (default `30` s) |
+| `/stro bench [seconds]` | Alternate OFF/ON and measure FPS, local server TPS and mean server-side Level::tick duration (default 10 s per side) |
 | `/stro diagnose [seconds]` | Run a one-shot stats + UI timing + sampling profile report |
 
 ---
 
 ## Configuration
+
+**Adaptive Performance** is off by default. Enable it in ModMenu to adjust foliage detail, particle distance and mob animation frequency during play. The default target is 120 FPS with up to three reduction levels. Mob/item and terrain draw distances are separate opt-ins. Check the current level with `.stro stats`. Disable the feature to restore your saved values.
 
 `mods/Strontium/config/config.json` reloads automatically within ~500 ms when edited (via ModMenuBE or a text editor). All optional visual/terrain limits default to `0` / `false`.
 

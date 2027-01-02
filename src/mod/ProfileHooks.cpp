@@ -35,7 +35,8 @@ struct PhaseScope {
     bool active;
     explicit PhaseScope(FramePhase phase) {
         auto& rt = runtime();
-        active = rt.gameThread.load(std::memory_order_relaxed) == std::this_thread::get_id();
+        active = tagPhases.load(std::memory_order_relaxed) &&
+                 rt.gameThread.load(std::memory_order_relaxed) == std::this_thread::get_id();
         previous = active ? rt.phase.exchange(phase, std::memory_order_relaxed) : FramePhase::Other;
     }
     ~PhaseScope() {
@@ -62,6 +63,7 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     InFlight guard;
     PhaseScope phase(FramePhase::ClientLogic);
+    if (!statsEnabled()) return origin(isInitFinished, allowGameUpdate);
     auto const start = Clock::now();
     bool const result = origin(isInitFinished, allowGameUpdate);
     charge(runtime().counters.clientUpdateNs, start);
@@ -78,6 +80,7 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     InFlight guard;
     PhaseScope phase(FramePhase::RenderFrame);
+    if (!statsEnabled()) return origin(alpha);
     auto const start = Clock::now();
     origin(alpha);
     charge(runtime().counters.renderFrameNs, start);
@@ -88,6 +91,7 @@ LL_TYPE_INSTANCE_HOOK(LevelRenderProfile, ll::memory::HookPriority::Highest, Lev
                       &LevelRenderer::renderLevel, void, ScreenContext& screen, FrameRenderObject const& frame) {
     InFlight guard;
     PhaseScope phase(FramePhase::LevelRender);
+    if (!statsEnabled()) return origin(screen, frame);
     auto const start = Clock::now();
     origin(screen, frame);
     charge(runtime().counters.levelRenderNs, start);
@@ -98,6 +102,7 @@ LL_TYPE_INSTANCE_HOOK(PreRenderProfile, ll::memory::HookPriority::Highest, Level
                       LevelRenderPreRenderUpdateParameters& parameters) {
     InFlight guard;
     PhaseScope phase(FramePhase::PreRender);
+    if (!statsEnabled()) return origin(screen, parameters);
     auto const start = Clock::now();
     origin(screen, parameters);
     charge(runtime().counters.preRenderNs, start);
@@ -107,6 +112,7 @@ LL_TYPE_INSTANCE_HOOK(SkyProfile, ll::memory::HookPriority::Highest, LevelRender
                       &LevelRendererCamera::renderSky, void, ScreenContext& screen, ViewRenderObject const& view,
                       BaseSceneDirectionalLightRenderData const& light) {
     InFlight guard;
+    if (!statsEnabled()) return origin(screen, view, light);
     auto const start = Clock::now();
     origin(screen, view, light);
     charge(runtime().counters.skyNs, start);
@@ -117,6 +123,7 @@ LL_TYPE_INSTANCE_HOOK(UpdateGraphicsProfile, ll::memory::HookPriority::Highest, 
                       Bedrock::NotNullNonOwnerPtr<IClientInstance> const& client, Timer const& timer) {
     InFlight guard;
     PhaseScope phase(FramePhase::UpdateGraphics);
+    if (!statsEnabled()) return origin(client, timer);
     auto const start = Clock::now();
     origin(client, timer);
     charge(runtime().counters.updateGraphicsNs, start);
@@ -131,6 +138,7 @@ UiProbe gUi[kUiProbeCount];
 #define SR_UI_PROBE(NAME, INDEX, TYPE, TARGET, ...)                                                                    \
     LL_TYPE_INSTANCE_HOOK(NAME##Outer, ll::memory::HookPriority::Highest, TYPE, TARGET, void, __VA_ARGS__) {         \
         InFlight guard;                                                                                                \
+        if (!statsEnabled()) return origin(SR_FORWARD_ARGS);                                                           \
         auto const start = Clock::now();                                                                               \
         origin(SR_FORWARD_ARGS);                                                                                       \
         charge(gUi[INDEX].outerNs, start);                                                                             \
@@ -138,6 +146,7 @@ UiProbe gUi[kUiProbeCount];
     }                                                                                                                  \
     LL_TYPE_INSTANCE_HOOK(NAME##Inner, ll::memory::HookPriority::Lowest, TYPE, TARGET, void, __VA_ARGS__) {          \
         InFlight guard;                                                                                                \
+        if (!statsEnabled()) return origin(SR_FORWARD_ARGS);                                                           \
         auto const start = Clock::now();                                                                               \
         origin(SR_FORWARD_ARGS);                                                                                       \
         charge(gUi[INDEX].innerNs, start);                                                                             \
@@ -163,6 +172,7 @@ LL_TYPE_INSTANCE_HOOK(
     UIRenderContext& context
 ) {
     InFlight guard;
+    if (!statsEnabled()) return origin(context);
     auto const start = Clock::now();
     origin(context);
     charge(gUi[0].innerNs, start);
@@ -178,6 +188,7 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     InFlight guard;
     PhaseScope phase(FramePhase::Ui);
+    if (!statsEnabled()) return origin(context);
     auto const start = Clock::now();
     origin(context);
     charge(runtime().counters.uiRenderNs, start);
@@ -194,6 +205,7 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     InFlight guard;
     PhaseScope phase(FramePhase::EndFrame);
+    if (!statsEnabled()) return origin();
     auto const start = Clock::now();
     origin();
     charge(runtime().counters.endFrameNs, start);
@@ -208,6 +220,7 @@ LL_TYPE_INSTANCE_HOOK(
     void
 ) {
     InFlight guard;
+    if (!statsEnabled()) return origin();
     auto const start = Clock::now();
     origin();
     charge(runtime().counters.endFrameInnerNs, start);

@@ -10,7 +10,7 @@ ndk_notice = (Path(sys.argv[2]) / "NOTICE.toolchain").read_bytes()
 icon = root.parent / "assets/icon.png"
 manifest = dict(type="preload-native", name="Strontium", author="sh-ayu",
                 description="Client-side performance mod with a built-in A/B benchmark.",
-                version="1.0.2", minecraft_versions=["1.26.71.1"], entry=lib.name,
+                version="1.1.0", minecraft_versions=["1.26.71.1"], entry=lib.name,
                 icon="icon.png", overwrite_files=["icon.png"], overwrite_folders=[])
 
 elf = lib.read_bytes()

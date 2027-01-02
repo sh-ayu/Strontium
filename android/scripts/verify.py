@@ -12,7 +12,7 @@ with ZipFile(path) as archive:
     names = set(archive.namelist())
     assert len(names) == len(archive.namelist()) and archive.testzip() is None
     manifest = json.loads(archive.read("manifest.json"))
-    assert manifest["version"] == "1.0.2" and manifest["name"] == "Strontium"
+    assert manifest["version"] == "1.1.0" and manifest["name"] == "Strontium"
     assert manifest["entry"] == "libStrontium.so" and manifest["icon"] == "icon.png"
     assert archive.read("icon.png").startswith(b"\x89PNG\r\n\x1a\n")
     assert b"libc++" in archive.read("NOTICE.toolchain")

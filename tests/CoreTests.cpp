@@ -9,6 +9,7 @@
 #include "core/Occlusion.hpp"
 #include "core/SubAllocIndex.hpp"
 #include "core/TerrainCull.hpp"
+#include "mod/Runtime.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -16,6 +17,9 @@
 #include <cstdio>
 #include <limits>
 #include <random>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -273,12 +277,147 @@ void testRays() {
 }
 
 void testBoxes() {
+    {
+        // The first ray reaches the only projected wall cell on its last lookup.
+        BlockerProof proof;
+        int hits = 0, remaining = 4;
+        auto wall = [&](int x, int, int) { if (x != 4) return false; ++hits; return true; };
+        CHECK(proof.check({0.5,0.5,0.5}, {{8,0,0},{9,1,1}}, wall, remaining, 0.9) == Visibility::Hidden);
+        CHECK(hits == 1 && remaining == 0);
+        hits = 0;
+        remaining = 100;
+        CHECK(proof.check({0.5,0.5,0.5}, {{16,-1,-1},{18,2,2}}, wall, remaining, 0.9) == Visibility::Hidden);
+        CHECK(hits == 1 && remaining == 96);
+        auto air = [](int, int, int) { return false; };
+        CHECK(proof.check({0.5,0.5,0.5}, {{16,-1,-1},{18,2,2}}, air, remaining, 0.9) == Visibility::Visible);
+    }
+    {
+        BlockerProof proof;
+        Vec3d eye{0.5, 0.5, 0.5};
+        Box box{{8,0,0},{9,1,1}};
+        bool solid = true;
+        auto lookup = [&](int x, int, int) { return solid && x == 4; };
+        int left = 500;
+        CHECK(proof.check(eye, box, lookup, left, 0.9) == Visibility::Hidden);
+        int first = left;
+        CHECK(proof.check(eye, box, lookup, left, 0.9) == Visibility::Hidden);
+        CHECK(first - left == 1);
+        solid = false;
+        CHECK(proof.check(eye, box, lookup, left, 0.9) == Visibility::Visible);
+        solid = true;
+        CHECK(proof.check(eye, box, lookup, left, 0.9) == Visibility::Hidden);
+        CHECK(proof.check({6,0.5,0.5}, box, lookup, left, 0.9) == Visibility::Visible);
+        left = 0;
+        CHECK(proof.check(eye, box, lookup, left, 0.9) == Visibility::Unknown);
+        // A failed check must not evict a usable proof for the next frame.
+        left = 1;
+        CHECK(proof.check(eye, box, lookup, left, 0.9) == Visibility::Hidden);
+        CHECK(left == 0);
+        CHECK(!parseConfig("{}").visuals.batchInventoryHud);
+        CHECK(parseConfig(R"({"visuals":{"batchInventoryHud":true}})").visuals.batchInventoryHud);
+        CHECK(!parseConfig("{}").occlusion.reuseBlockers);
+        CHECK(parseConfig(R"({"occlusion":{"reuseBlockers":true}})").occlusion.reuseBlockers);
+    }
+    {
+        BlockerBucket bucket;
+        Vec3d const eye{0.5, 0.5, 0.5};
+        Box const a{{8,0,0},{9,1,1}}, b{{10,0,0},{11,1,1}};
+        auto wall = [](int x, int, int) { return x == 4; };
+        auto air = [](int, int, int) { return false; };
+        int left = 1000;
+        CHECK(bucket.check(eye, a, wall, left, 0.9) == Visibility::Hidden);
+        CHECK(bucket.check(eye, b, wall, left, 0.9) == Visibility::Hidden);
+        left = 0;
+        CHECK(bucket.check(eye, a, wall, left, 0.9) == Visibility::Unknown);
+        left = 2;
+        CHECK(bucket.check(eye, a, wall, left, 0.9) == Visibility::Hidden);
+        CHECK(bucket.check(eye, b, wall, left, 0.9) == Visibility::Hidden);
+        CHECK(left == 0);
+        left = 1000;
+        CHECK(bucket.check(eye, a, air, left, 0.9) == Visibility::Visible);
+        CHECK(bucket.check({6,0.5,0.5}, b, wall, left, 0.9) == Visibility::Visible);
+        // Force collisions while walls open, the camera moves and the budget varies.
+        int mismatches = 0;
+        for (int i = 0; i < 4096; ++i) {
+            Vec3d const camera{0.5, 0.5, (i / 37) % 2 ? 0.5 : -1.25};
+            Box const& target = i % 2 ? a : b;
+            auto field = [i](int x, int, int z) { return x == 4 && (i % 7 != 0 || z != 0); };
+            int full = 10000;
+            int remaining = i % 11;
+            auto expected = testBox<true>(camera, target, field, full);
+            auto actual = bucket.check(camera, target, field, remaining, 0.9);
+            if (remaining < 0 || (actual != Visibility::Unknown && actual != expected)) ++mismatches;
+        }
+        CHECK(mismatches == 0);
+    }
+    {
+        // Moving camera, 224 expanded mob boxes behind an unbroken wall.
+        BlockerBucket bucket;
+        auto solid = [](int x, int, int) { return x == 6; };
+        int unresolved = 0;
+        for (int f = 0; f < 10; ++f) {
+            int remaining = 30000;
+            for (int n = 0; n < 224; ++n) {
+                double x = 12 + n % 12, z = n % 17 - 8;
+                Box b{{x,-1,z},{x+2.6,2.8,z+2.6}};
+                auto v = bucket.check({0.5,1.5,0.5+f*0.001}, b, solid, remaining, 0.9);
+                if (v != Visibility::Hidden) ++unresolved;
+            }
+        }
+        CHECK(unresolved == 0);
+    }
+    {
+        // Reuse the same proof across wall edits. Include negative coordinates,
+        // all six viewing directions, and holes touching projected boundaries.
+        int mismatches = 0, visible = 0, hidden = 0;
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int sign : {-1, 1}) {
+                BlockerProof proof;
+                int const u = (axis + 1) % 3, v = (axis + 2) % 3;
+                double lo[] = {-2, -2, -2}, hi[] = {2, 2, 2};
+                lo[axis] = sign > 0 ? 10 : -13;
+                hi[axis] = lo[axis] + 3;
+                Box const b{{lo[0],lo[1],lo[2]}, {hi[0],hi[1],hi[2]}};
+                for (double offset : {-0.5, 0.0, 0.000001, 0.5}) {
+                    Vec3d const eye{offset, offset, offset};
+                    for (int hole = 0; hole < 36; ++hole) {
+                        auto wall = [&](int x, int y, int z) {
+                            int const c[] = {x, y, z};
+                            return c[axis] == (sign > 0 ? 5 : -6)
+                                && (c[u] != hole / 6 - 3 || c[v] != hole % 6 - 3);
+                        };
+                        int full = 30000, left = full;
+                        auto expected = testBox<true>(eye, b, wall, full);
+                        auto actual = proof.check(eye, b, wall, left, 0.9);
+                        if (actual != expected) ++mismatches;
+                        visible += expected == Visibility::Visible;
+                        hidden += expected == Visibility::Hidden;
+                    }
+                }
+            }
+        }
+        CHECK(visible > 0 && hidden > 0);
+        CHECK(mismatches == 0);
+    }
     World wall;
     for (int y = -10; y <= 10; ++y)
         for (int z = -10; z <= 10; ++z) wall.solid.insert({5, y, z});
     Box const target{{8, 0, 0}, {9, 2, 1}};
     int budget = 10000;
     CHECK(testBox({0.5, 1.5, 0.5}, target, wall, budget) == Visibility::Hidden);
+    for (auto eye : {Vec3d{0.5, -2, -2}, Vec3d{0.5, 4, 3}}) {
+        int full = 10000, compact = 10000;
+        CHECK(testBox(eye, target, wall, full) == Visibility::Hidden);
+        CHECK(testBox<true>(eye, target, wall, compact) == Visibility::Hidden);
+        CHECK(compact > full);
+        for (int y = -3; y <= 4; ++y) {
+            for (int z = -3; z <= 3; ++z) {
+                auto gap = [&](int x, int cy, int cz) { return x == 5 && (cy != y || cz != z); };
+                full = compact = 10000;
+                CHECK(testBox(eye, target, gap, full) == testBox<true>(eye, target, gap, compact));
+            }
+        }
+    }
     // Huge but finite boxes (inside the 1e9 guard) are too large to sample: drawn, no ray cast,
     // and the per-face sample count must not overflow (review finding).
     {
@@ -917,6 +1056,15 @@ void testOcclusionEquivalence() {
         }
 
         checkBoxEq(eye, box, field, budget);
+        if (i % 17 == 0) {
+            BlockerProof proof;
+            int full = 1000000, first = full, repeated = full, changed = full;
+            auto expected = sr::testBox<true>(eye, box, field, full);
+            if (proof.check(eye, box, field, first, 0.9) != expected) ++boxMismatches;
+            if (proof.check(eye, box, field, repeated, 0.9) != expected) ++boxMismatches;
+            auto air = [](int, int, int) { return false; };
+            if (proof.check(eye, box, air, changed, 0.9) == Visibility::Hidden) ++boxMismatches;
+        }
     }
     CHECK(boxMismatches == 0);
 
@@ -1115,6 +1263,21 @@ void runOcclusionBenchmark() {
         }
     }
 
+    auto compactBox = [](Vec3d const& e, Box const& b, auto&& occ, int& budget) {
+        return sr::testBox<true>(e, b, occ, budget);
+    };
+    BenchResult compact{}, baseline{};
+    for (int i = 0; i < kRounds; ++i) {
+        if (i % 2 == 0) merge(baseline, runCached(newCache, newBoxCaller, kFramesPerRound));
+        merge(compact, runCached(newCache, compactBox, kFramesPerRound));
+        if (i % 2 != 0) merge(baseline, runCached(newCache, newBoxCaller, kFramesPerRound));
+    }
+    CHECK(compact.hiddenCount == baseline.hiddenCount);
+    CHECK(compact.totalSteps < baseline.totalSteps);
+    std::printf("Shared edges: %.0f -> %.0f steps/frame, %.2f -> %.2f us/frame\n",
+                double(baseline.totalSteps) / kFrames, double(compact.totalSteps) / kFrames,
+                baseline.nsPerStep * double(baseline.totalSteps) / kFrames / 1000,
+                compact.nsPerStep * double(compact.totalSteps) / kFrames / 1000);
     CHECK(refCached.totalSteps == newCached.totalSteps);
     CHECK(refCached.totalMisses == newCached.totalMisses);
     CHECK(refCached.hiddenCount == newCached.hiddenCount);
@@ -1176,6 +1339,11 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(!oldCfg.entityCulling.animationThrottle);
     CHECK(oldCfg.entityCulling.animationThrottleDistance == 16);
     CHECK(!oldCfg.system.fastGpuSubAllocator);
+    CHECK(!oldCfg.system.prefetchBacking && !oldCfg.terrain.prefetchChunk);
+    CHECK(!oldCfg.visuals.batchHud && !oldCfg.visuals.batchNeat);
+    auto opt = parseConfig(R"({"terrain":{"prefetchChunk":true},"system":{"prefetchBacking":true},"visuals":{"batchHud":true,"batchNeat":true}})");
+    CHECK(opt.terrain.prefetchChunk && opt.system.prefetchBacking);
+    CHECK(opt.visuals.batchHud && opt.visuals.batchNeat && !opt.visuals.batchInventoryHud);
 
     // Clamping for entity cap and terrain limits
     auto const clamped = parseConfig(
@@ -1197,6 +1365,43 @@ void testBehindCameraAndVisualsConfig() {
     for (std::size_t i = keep; i < cands.size(); ++i) minDropped = std::min(minDropped, cands[i].distSq);
     CHECK(maxKept <= minDropped);
     CHECK(maxKept == 20.0);
+
+    {
+        TerrainConfig cfg{};
+        CHECK(!TerrainLimits(cfg).enabled);
+        cfg.prefetchChunk = true;
+        CHECK(TerrainLimits(cfg).enabled);
+        cfg.prefetchChunk = false;
+        cfg.maxBelowDepth = 48;
+        cfg.foliageDistance = 96;
+        TerrainLimits limits(cfg);
+        int eyes = 0, distances = 0;
+        auto eye = [&] { ++eyes; return 80.0; };
+        auto dist = [&] { ++distances; return 100.f; };
+        CHECK(limits.decide([] { return 0; }, eye, dist) == TerrainCullReason::Keep);
+        CHECK(eyes == 0 && distances == 0);
+        CHECK(limits.decide([] { return -1; }, eye, dist) == TerrainCullReason::Vertical);
+        CHECK(eyes == 1 && distances == 0);
+        CHECK(limits.clampLod(20000.f) == 9216.f);
+        CHECK(limits.clampLod(4096.f) == 4096.f);
+        CHECK(std::isinf(limits.clampLod(std::numeric_limits<float>::infinity())));
+        CHECK(std::isnan(limits.clampLod(std::numeric_limits<float>::quiet_NaN())));
+        int mismatches = 0;
+        for (int vertical : {0, 64}) for (int below : {0, 32, 48, 96}) for (int range : {0, 128}) {
+            cfg.maxVerticalDelta = vertical;
+            cfg.maxBelowDepth = below;
+            cfg.maxDistance = range;
+            TerrainLimits plan(cfg);
+            for (int y = -128; y <= 320; ++y)
+                for (double h : {-64., 0., 63.5, 64., 130., std::numeric_limits<double>::quiet_NaN()})
+                    for (float d : {-1.f, 16384.f, 16385.f, std::numeric_limits<float>::infinity(),
+                                    std::numeric_limits<float>::quiet_NaN()}) {
+                        auto actual = plan.decide([&] { return y; }, [&] { return h; }, [&] { return d; });
+                        if (actual != decideTerrainSubChunk(y, h, d, vertical, below, range)) ++mismatches;
+                    }
+        }
+        CHECK(mismatches == 0);
+    }
 
     // decideTerrainSubChunk: vertical, underground-only, & distance limits
     CHECK(decideTerrainSubChunk(64, 70.0, 100.0f, 0, 0, 0) == TerrainCullReason::Keep);
@@ -1288,7 +1493,86 @@ void testBehindCameraAndVisualsConfig() {
     CHECK(updatedFrames == 3); // 12 frames / interval 4 = exactly 3 updates
 }
 
+void testPoolLookup() {
+    int pools[3]{1, 2, 3};
+    std::mutex mutex;
+    std::unordered_map<void*, int*> table;
+    for (auto& p : pools) table.emplace(&p, &p);
+    std::atomic<int> misses{0};
+    auto resolve = [&](void* key) -> int& {
+        std::lock_guard lock(mutex);
+        ++misses;
+        return *table.at(key);
+    };
+    auto worker = [&](int& result) {
+        thread_local PoolLookup<int> cache;
+        for (int i = 0; i < 10000; ++i) result += cache.get(&pools[i%2], resolve);
+        result += cache.get(&pools[2], resolve);
+        result += cache.get(&pools[0], resolve);
+    };
+    int a = 0, b = 0;
+    std::thread first(worker, std::ref(a)), second(worker, std::ref(b));
+    first.join();
+    second.join();
+    CHECK(a == 15004 && b == 15004);
+    CHECK(misses == 8);
+
+    PoolLookup<int> cache;
+    auto benchmark = [&](bool cached) {
+        auto start = std::chrono::steady_clock::now();
+        int sum = 0;
+        auto lookup = [&](void* key) -> int& {
+            std::lock_guard lock(mutex);
+            return *table.at(key);
+        };
+        for (int i = 0; i < 1000000; ++i) {
+            auto* key = &pools[i%2];
+            sum += cached ? cache.get(key, lookup) : lookup(key);
+        }
+        auto ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now()-start).count();
+        CHECK(sum == 1500000);
+        return ns / 1000000;
+    };
+    double baseline = benchmark(false);
+    double cached = benchmark(true);
+    std::printf("Pool lookup (alternating two pools): %.2f -> %.2f ns/lookup\n", baseline, cached);
+}
+
 void testSubAllocIndex() {
+    {
+        SubAllocIndex index;
+        FreeBlockRaw chosen{};
+        for (int round = 0; round < 4; ++round) {
+            for (unsigned i = 256; i > 0; --i) index.insertAndCoalesce({i, 0, 64});
+            bool ordered = true;
+            for (unsigned i = 1; i <= 128; ++i) {
+                ordered &= index.tryPopBestFit(64, chosen) && chosen.backing == i;
+            }
+            CHECK(ordered && index.size() == 128);
+            index.clear();
+            CHECK(!index.tryPopBestFit(1, chosen));
+        }
+    }
+    for (std::size_t capacity : {1u, 2u}) {
+        SubAllocIndex ranges;
+        FreeBlockRaw left{7, 10, 20}, right{7, 30, 40}, adjacent{8, 40, 50};
+        left.tail[0] = 42;
+        ranges.insertAndCoalesce(left);
+        ranges.insertAndCoalesce(right);
+        ranges.insertAndCoalesce(adjacent);
+        FreeBlockRaw staged[2]{}, popped{};
+        std::size_t count = 0;
+        CHECK(ranges.releaseOrStage({7,20,30}, 30, staged, count, capacity) == (capacity == 2));
+        if (capacity == 2) {
+            CHECK(count == 2 && staged[0].start == 10 && staged[1].start == 30);
+            CHECK(!ranges.tryPopBestFit(30, popped));
+        } else {
+            CHECK(count == 0 && ranges.tryPopBestFit(30, popped));
+            CHECK(popped.start == 10 && popped.end == 40 && popped.tail[0] == 42);
+        }
+        CHECK(ranges.tryPopBestFit(10, popped) && popped.backing == 8);
+        CHECK(ranges.empty());
+    }
     // Compare O(log M) SubAllocIndex against a vanilla O(M) sorted-vector reference over random
     // alloc / free / coalesce / full-reclaim sequences.
     constexpr std::uint64_t kPoolSize = 4ULL * 1024ULL * 1024ULL;
@@ -1386,7 +1670,7 @@ void testSubAllocIndex() {
 
             FreeBlockRaw neighbors[2]{};
             std::size_t nCount = 0;
-            bool const fullReclaim = idx.extractNeighborsIfFullReclaim(freed, kPoolSize, neighbors, nCount, 2);
+            bool const fullReclaim = idx.releaseOrStage(freed, kPoolSize, neighbors, nCount, 2);
             refInsert(freed);
             // Check if reference also merged to full pool size
             auto refIt = std::find_if(refVec.begin(), refVec.end(), [&](FreeBlockRaw const& x) {
@@ -1397,8 +1681,6 @@ void testSubAllocIndex() {
             if (fullReclaim) {
                 ++reclaimHits;
                 refVec.erase(refIt);
-            } else {
-                idx.insertAndCoalesce(freed);
             }
         }
         if (idx.size() != refVec.size()) { allMatched = false; break; }
@@ -1416,19 +1698,60 @@ void testSubAllocIndex() {
         freed.end = a.end;
         FreeBlockRaw neighbors[2]{};
         std::size_t nCount = 0;
-        if (idx.extractNeighborsIfFullReclaim(freed, kPoolSize, neighbors, nCount, 2)) {
+        if (idx.releaseOrStage(freed, kPoolSize, neighbors, nCount, 2)) {
             ++reclaimHits;
-        } else {
-            idx.insertAndCoalesce(freed);
         }
     }
     CHECK(idx.empty());
     CHECK(reclaimHits > 0);
 }
 
+void testAutoBench() {
+    using namespace std::chrono_literals;
+    sr::AutoBench request;
+    auto now = sr::AutoBench::Clock::time_point{};
+    CHECK(!request.ready(now, true));
+    request.armed = true;
+    CHECK(!request.ready(now, true));
+    CHECK(!request.ready(now + 9999ms, true));
+    CHECK(!request.ready(now + 10s, false));
+    CHECK(!request.ready(now + 11s, true));
+    CHECK(!request.ready(now + 20s, true));
+    CHECK(request.ready(now + 21s, true));
+    CHECK(!request.ready(now + 32s, true));
+    sr::BenchFocus focus;
+    for (bool active : {true, false, false, true, false}) focus.observe(active);
+    CHECK(focus.frames == 5 && focus.foreground == 2 && focus.losses == 2);
+}
+
+void testStatsRequest() {
+    using namespace std::chrono_literals;
+    sr::StatsRequest request;
+    sr::Counter calls;
+    auto const now = sr::StatsRequest::Clock::time_point{} + 10s;
+    CHECK(!sr::statsEnabled());
+    calls.add();
+    CHECK(calls.take() == 0);
+    request.start(now, 3s);
+    calls.add(5);
+    CHECK(calls.take() == 5);
+    CHECK(!request.finishIfReady(now + 2s, now + 1s));
+    CHECK(!request.finishIfReady(now + 3s, now - 1s));
+    CHECK(request.finishIfReady(now + 4s, now + 3s));
+    CHECK(!sr::statsEnabled());
+    request.start(now, 2s);
+    request.start(now + 1s, 3s);
+    CHECK(!request.finishIfReady(now + 2s, now + 1s));
+    request.cancel();
+    CHECK(!request.finishIfReady(now + 4s, now + 2s));
+    CHECK(!sr::statsEnabled());
+}
+
 } // namespace
 
 int main() {
+    testAutoBench();
+    testStatsRequest();
     testRays();
     testBoxes();
     testCellCache();
@@ -1442,6 +1765,7 @@ int main() {
     testOcclusionEquivalence();
     runOcclusionBenchmark();
     testBehindCameraAndVisualsConfig();
+    testPoolLookup();
     testSubAllocIndex();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

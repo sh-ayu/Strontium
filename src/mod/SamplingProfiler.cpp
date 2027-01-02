@@ -233,6 +233,13 @@ public:
         mExe = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     }
 
+    std::uintptr_t screenFill() const {
+        for (auto const& [rva, name] : mMap) {
+            if (name.starts_with("?fill@ScreenRenderer@@")) return mExe + rva;
+        }
+        return 0;
+    }
+
     // Start address of the function containing pc (from the unwind table), or pc itself.
     std::uintptr_t functionStart(std::uintptr_t pc) const {
         if (Module const* m = moduleFor(mModules, pc))
@@ -328,6 +335,11 @@ void writePhaseReport(std::ofstream& out, ProfileResult& result, std::vector<Sam
         std::map<std::string, std::uint64_t> owner, leaf, onStack;
         std::unordered_map<std::uintptr_t, std::uint64_t> exclusive, inclusive;
     };
+    // Attribute each sampled fill once, walking outward past the game's UI wrappers.
+    // This is sampled stack presence, not a count of draw calls.
+    auto const fill = symbols.screenFill();
+    std::map<std::string, std::uint64_t> fillCallers;
+    std::uint64_t fillSamples = 0;
     std::array<PhaseCounts, kPhases> phases;
     std::uint64_t total = 0;
     auto moduleName = [&](Module const* m) {
@@ -357,6 +369,21 @@ void writePhaseReport(std::ofstream& out, ProfileResult& result, std::vector<Sam
             bool dup = false;
             for (int e = 0; e < d && !dup; ++e) dup = starts[e] == starts[d];
             if (!dup) ++p.inclusive[starts[d]];
+        }
+        if (fill && s.phase == FramePhase::Ui) {
+            for (int d = 0; d < s.depth; ++d) {
+                if (starts[d] != fill) continue;
+                ++fillSamples;
+                std::string caller = "game or unresolved";
+                for (int j = d + 1; j < s.depth; ++j) {
+                    auto const* m = moduleFor(modules, s.pcs[j]);
+                    if (!m || m->system || m->base == exe) continue;
+                    caller = symbols.name(starts[j]);
+                    break;
+                }
+                ++fillCallers[caller];
+                break;
+            }
         }
         ++p.exclusive[starts[0]];
     }
@@ -403,6 +430,15 @@ void writePhaseReport(std::ofstream& out, ProfileResult& result, std::vector<Sam
         section("owner (% of this section)", p.owner, 10);
         section("leaf module", p.leaf, 10);
         section("mods on the stack", p.onStack, 12);
+        auto const phase = static_cast<FramePhase>(i);
+        if (phase == FramePhase::Ui) {
+            if (fill) {
+                out << "  ScreenRenderer::fill samples: " << fillSamples << "/" << p.samples << "\n";
+                section("fill by nearest external caller (% of UI)", fillCallers, 12);
+            } else {
+                out << "  ScreenRenderer::fill unavailable in symbol map\n";
+            }
+        }
         out << "  -- self time (% of this section) --\n";
         for (auto const& [fn, n] : topFns(p.exclusive, 15)) {
             std::snprintf(line, sizeof line, "  %6.2f%%  %s\n", 100.0 * n / p.samples, symbols.name(fn).c_str());
@@ -413,7 +449,7 @@ void writePhaseReport(std::ofstream& out, ProfileResult& result, std::vector<Sam
             std::snprintf(line, sizeof line, "  %6.2f%%  %s\n", 100.0 * n / p.samples, symbols.name(fn).c_str());
             out << line;
         }
-        auto const phase = static_cast<FramePhase>(i);
+
         if (phase == FramePhase::EndFrame || phase == FramePhase::Ui) {
             std::string summary = std::string(kFramePhaseNames[i]) + " by owner:";
             std::size_t k = 0;

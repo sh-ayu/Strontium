@@ -1,7 +1,7 @@
 {
   "name": "Strontium",
   "entry": "Strontium.dll",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "type": "native",
   "platform": "client",
   "author": "sh-ayu",

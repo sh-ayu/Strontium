@@ -14,7 +14,7 @@ Strontium 通过剔除被方块遮挡或位于视野外的实体、方块实体�
 ## 兼容性
 
 - **Minecraft: Bedrock Edition**：`1.26.60.5`（Windows x64）
-- **LeviLamina Client**：`26.60.x`（基于 LeviLamina `26.60.8` 客户端 SDK 构建）
+- **LeviLamina Client**：`26.60.x`（`26.60.14` 或更高版本）
 - **ModMenuBE**：内置 `modmenu.json`（支持 `en_US`、`ja_JP`、`zh_CN`、`zh_TW`，修改即时生效无需重启）
 - **多人联机 / 外部服务器**：纯客户端实现。命令（`/stro`、`.stro`）均在本地拦截处理，不会发送给远程服务器。
 - **Vibrant Visuals 与光影兼容**：
@@ -38,12 +38,19 @@ Strontium 通过剔除被方块遮挡或位于视野外的实体、方块实体�
   - `maxBelowDepth`：仅跳过低于 `min(当前Y, 64) - N` 的深层地下子区块，高处俯瞰时保留山谷、海面与山峰。
   - `maxVerticalDelta`：跳过与镜头高度差超过 N 方块的上下子区块。
   - `maxDistance`：在不卸载区块的前提下限制地形渲染距离。
-  - `foliageDistance`：保留不透明地形与水面，仅跳过 N 方块以外的草、花与树叶层。
+  - `foliageDistance`：保留不透明地形、树叶与水面，仅跳过 N 方块以外的草与花层。
 - **视觉省略开关**（`visuals.*` / `particleCulling.disableAll`）：可按需关闭全部粒子、雨滴飞溅更新、天空渲染、实体名称标签或实体附加特效通道。
+- **高级选项**（编辑 `config.json` 后执行 `.stro reload`）：
+  - `entityCulling.animationThrottle`：降低远处生物的动画更新频率，移动仍保持流畅。
+  - `occlusion.reuseBlockers`：视角未变化时，优先复查上次遮挡目标的方块。
+  - `system.fastGpuSubAllocator`（实验性）：加快 GPU 顶点缓冲区的空闲区域管理。关闭后需要重启游戏，该挂钩会保留到游戏退出。
+  - `terrain.prefetchChunk`、`system.prefetchBacking`（实验性）：仅进行内存预取，不改变渲染内容。
 
 ---
 
-## 实测基准数据
+## 旧版 Windows 基准测试
+
+以下数据来自 v1.1.0 之前的版本。OFF 和 ON 比较的是同一版本内的设置，无法反映从 v1.0.2 升级后的性能变化。
 
 在 Minecraft Bedrock `1.26.60.05`（Windows x64）上使用内置交替基准命令（`.stro bench 30`，6 轮 OFF/ON 交替）测得：
 
@@ -74,6 +81,10 @@ lip install github.com/sh-ayu/Strontium
 
 ---
 
+## 自适应性能
+
+在 ModMenu 中开启自适应性能（默认关闭），即可根据游戏帧率调整植被细节距离、粒子距离和生物动画更新频率。默认目标为 120 FPS，最高降载等级为 3。生物与物品、地形的渲染距离可分别选择是否自动调整。使用 `.stro stats` 查看当前等级，关闭功能即可恢复原设置。
+
 ## 命令说明
 
 支持 `/` 与 `.` 前缀（`/stro`、`.stro` 等），全部在客户端本地执行：
@@ -84,7 +95,7 @@ lip install github.com/sh-ayu/Strontium
 | `/stro on` / `/stro off` / `/stro toggle` | 本次会话临时开 / 关 Strontium |
 | `/stro reload` | 从磁盘重新加载 `config.json` |
 | `/stro stats` | 显示并记录每帧剔除、耗时与 RenderDragon 统计 |
-| `/stro bench [秒数]` | 运行 OFF/ON 交替帧率测试（默认 `30` 秒） |
+| `/stro bench [秒数]` | 交替测量 OFF/ON 的帧率、内置服务器 TPS 和服务端 Level::tick 平均耗时（每组默认 10 秒） |
 | `/stro diagnose [秒数]` | 一键输出统计 + UI 耗时 + 采样性能报告 |
 
 ---

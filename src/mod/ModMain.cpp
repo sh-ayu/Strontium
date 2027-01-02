@@ -31,7 +31,6 @@
 
 #include <cmath>
 #include <condition_variable>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -43,6 +42,27 @@
 using llcompat::raw;
 
 namespace sr {
+
+// Optional LightweightHud integration. Never share a settings pointer across DLLs.
+static bool batchEnabled(bool VisualsConfig::*option) noexcept {
+    InFlight guard;
+    auto& rt = runtime();
+    auto* s = rt.settings.load(std::memory_order_acquire);
+    return s && s->active && (s->config.visuals.*option) && !rt.bypass.load(std::memory_order_relaxed);
+}
+
+extern "C" __declspec(dllexport) bool StrontiumBatchInventoryV1() noexcept {
+    return batchEnabled(&VisualsConfig::batchInventoryHud);
+}
+
+extern "C" __declspec(dllexport) bool StrontiumBatchHudV1() noexcept {
+    return batchEnabled(&VisualsConfig::batchHud);
+}
+
+extern "C" __declspec(dllexport) bool StrontiumBatchNeatV1() noexcept {
+    return batchEnabled(&VisualsConfig::batchNeat);
+}
+
 
 Runtime& runtime() {
     static Runtime instance;
@@ -127,12 +147,18 @@ private:
     Settings const* mWindowSettings = nullptr;
     bool mPowerThrottlingDisabled = false; // true while this mod has opted the process out
     bool mReloadRequested = false;
-    std::deque<std::string> mMessages;
+    std::vector<std::string> mMessages;
+    // Producers set these under mMutex. Only the consumer clears them under
+    // the same lock, so an enqueue racing with a drain survives the next poll.
+    std::atomic<bool> mHasMessages{false};
+    std::atomic<bool> mHasRequests{false};
     std::jthread mWorker;
     bool mRunning = false;
 
     // Game thread only.
     Bench mBench;
+    AutoBench mAutoBench;
+    BenchFocus mBenchFocus;
     Settings const* mBenchSettings = nullptr; // settings in effect when the benchmark started
     std::optional<int> mBenchStartRequest;   // seconds; guarded by mMutex
     bool mBenchStopRequest = false;          // guarded by mMutex
@@ -141,7 +167,8 @@ private:
     StatsSnapshot mLastStats; // guarded by mMutex
     Actor const* mLastLocalPlayer = nullptr;
     bool mQueueProblemLogged = false;
-    std::optional<Clock::time_point> mStatsDueAt; // guarded by mMutex
+    Clock::time_point mLastStatsStart{}; // game thread only
+    StatsRequest mStatsRequest; // guarded by mMutex
     bool mUiProfileRequest = false;                // guarded by mMutex
     std::jthread mSampler;                         // /stro sample worker
     std::atomic<bool> mSamplerBusy{false};
@@ -170,11 +197,10 @@ LL_TYPE_INSTANCE_HOOK(LocalTickHook, ll::memory::HookPriority::Normal, Level, &L
 
 LL_TYPE_INSTANCE_HOOK(FrameHook, ll::memory::HookPriority::Normal, MinecraftGame, &MinecraftGame::$update, void) {
     InFlight guard;
-    auto const started = std::chrono::steady_clock::now();
-    origin();
-    sr::runtime().counters.updateNs.add(static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count()
-    ));
+    {
+        StatsTimer timer(runtime().counters.updateNs);
+        origin();
+    }
     try {
         mod.afterFrame();
     } catch (std::exception const& error) {
@@ -214,6 +240,14 @@ bool Mod::load() {
     } catch (std::exception const& error) {
         logger().warn("Unable to prepare config.json: {}", error.what());
     }
+    // Consume only the explicit opt-in token, never change config.json.
+    auto const marker = mConfigPath.parent_path() / "autobench.once";
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(marker, ec) && readBounded(marker) == "bench 30"
+        && std::filesystem::remove(marker, ec)) {
+        mAutoBench.armed = true;
+        logger().info("AutoBench armed: waiting for 10 seconds of foreground single-player HUD");
+    }
     reload(true, true);
     return true;
 }
@@ -247,6 +281,7 @@ void Mod::publishLocked() {
     auto settings = std::make_unique<Levels>();
     for (int i = 0; i <= 4; ++i) {
         (*settings)[i].config = adaptiveSettings(mConfig, i);
+        (*settings)[i].terrainLimits = TerrainLimits((*settings)[i].config.terrain);
         (*settings)[i].active = mRunning && mEnabledOverride.value_or(mConfig.enabled);
     }
     // Own it before publishing it, so a failed allocation cannot leave a dangling pointer behind.
@@ -307,10 +342,12 @@ bool Mod::disable() {
     {
         std::lock_guard lock(mMutex);
         mRunning = false;
+        mStatsRequest.cancel();
         publishLocked(); // culling off and power throttling restored before the hooks go away
     }
     measureTicks.store(false, std::memory_order_release);
     mBench.cancel();
+    mAutoBench = {};
     runtime().bypass.store(false);
     if (uiProfileRunning()) stopUiProfile(); // puts the original UI listeners back
     mSampler.request_stop();
@@ -334,7 +371,7 @@ bool Mod::disable() {
     bool const terrain = uninstallTerrainQueueHook();
     bool const anim = uninstallAnimThrottleHook();
     bool const suballoc = uninstallGpuSubAllocHook();
-    bool const renders = uninstallRenderHooks() && profiles && batch && terrain && anim && suballoc && !tickHookInstalled;
+    bool const renders = uninstallRenderHooks() && profiles && batch && terrain && anim && !tickHookInstalled;
     bool const commands = CommandHook::unhook();
     bool const frames = FrameHook::unhook();
     bool const drained = drain(500ms);
@@ -346,7 +383,9 @@ bool Mod::disable() {
         logger().warn("Hook bodies still running at disable; keeping settings alive");
     }
     if (!renders || !commands || !frames) logger().warn("Some hooks could not be removed");
-    return renders && commands && frames && drained;
+    // The pool index still owns free blocks the game cannot see, so this hook has to outlive us.
+    if (!suballoc) logger().info("GPU sub-allocator hook: {}. It stays until the game exits.", gpuSubAllocHookStatus());
+    return renders && commands && frames && suballoc && drained;
 }
 
 void Mod::watch(std::stop_token stop) {
@@ -366,7 +405,9 @@ void Mod::watch(std::stop_token stop) {
 
 void Mod::queueMessage(std::string message) {
     std::lock_guard lock(mMutex);
-    if (mMessages.size() < 16) mMessages.push_back(std::move(message));
+    if (mMessages.size() >= 16) return;
+    mMessages.push_back(std::move(message));
+    mHasMessages.store(true, std::memory_order_release);
 }
 
 void Mod::updateAdaptive(StatsSnapshot const& stats) {
@@ -397,6 +438,62 @@ void Mod::updateAdaptive(StatsSnapshot const& stats) {
     if (current != mWindowSettings) rt.settings.store(mWindowSettings, std::memory_order_release);
 }
 
+void takeStats(Counters& c, StatsSnapshot& s) {
+    s.actorsSeen = c.actorsSeen.take();
+    s.actorsDistance = c.actorsDistance.take();
+    s.actorsOccluded = c.actorsOccluded.take();
+    s.actorsOtherPass = c.actorsOtherPass.take();
+    s.queueSeen = c.queueSeen.take();
+    s.queueDistance = c.queueDistance.take();
+    s.queueBehindCamera = c.queueBehindCamera.take();
+    s.queueOccluded = c.queueOccluded.take();
+    s.queueCapped = c.queueCapped.take();
+    s.blocksSeen = c.blocksSeen.take();
+    s.blocksDistance = c.blocksDistance.take();
+    s.blocksOccluded = c.blocksOccluded.take();
+    s.blocksOtherPass = c.blocksOtherPass.take();
+    s.blocksKeptForMetadata = c.blocksKeptForMetadata.take();
+    s.particlesSeen = c.particlesSeen.take();
+    s.particlesCulled = c.particlesCulled.take();
+    s.rayLookups = c.rayLookups.take();
+    s.budgetExhausted = c.budgetExhausted.take();
+    s.worldLookups = c.worldLookups.take();
+    s.actorDrawNs = c.actorDrawNs.take();
+    s.actorDrawCount = c.actorDrawCount.take();
+    s.checkNs = c.checkNs.take();
+    s.batchSkipped = c.batchSkipped.take();
+    s.nativeShadowEntries = c.nativeShadowEntries.take();
+    s.queueSkyDark = c.queueSkyDark.take();
+    s.nameTagsCulled = c.nameTagsCulled.take();
+    s.terrainChunksTotal = c.terrainChunksTotal.take();
+    s.terrainSkippedVertical = c.terrainSkippedVertical.take();
+    s.terrainSkippedDistance = c.terrainSkippedDistance.take();
+    s.terrainSkippedFoliage = c.terrainSkippedFoliage.take();
+    s.animChecked = c.animChecked.take();
+    s.animSkipped = c.animSkipped.take();
+    s.gpuAllocHits = c.gpuAllocHits.take();
+    s.gpuAllocMisses = c.gpuAllocMisses.take();
+    s.gpuFreeFast = c.gpuFreeFast.take();
+    s.gpuFreeReclaim = c.gpuFreeReclaim.take();
+    s.updateNs = c.updateNs.take();
+    s.worldPassNs = c.worldPassNs.take();
+    s.queueBuildNs = c.queueBuildNs.take();
+    s.queueCarried = c.queueCarried.take();
+    s.clientUpdateNs = c.clientUpdateNs.take();
+    s.renderFrameNs = c.renderFrameNs.take();
+    s.uiRenderNs = c.uiRenderNs.take();
+    s.endFrameNs = c.endFrameNs.take();
+    s.endFrameInnerNs = c.endFrameInnerNs.take();
+    s.levelRenderNs = c.levelRenderNs.take();
+    s.preRenderNs = c.preRenderNs.take();
+    s.skyNs = c.skyNs.take();
+    s.updateGraphicsNs = c.updateGraphicsNs.take();
+    s.ui = takeUiProbes();
+    s.rdRenderThreadUs = c.rdRenderThreadUs.take();
+    s.rdWaitUs = c.rdWaitUs.take();
+    s.rdSamples = c.rdSamples.take();
+}
+
 void Mod::afterFrame() {
     auto& rt = runtime();
     rt.gameThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
@@ -408,12 +505,15 @@ void Mod::afterFrame() {
     auto const* snapshot = rt.settings.load(std::memory_order_acquire);
     bool const adaptive = snapshot && snapshot->active && snapshot->config.adaptivePerformance.enabled;
     bool gameplay = false;
+    bool autoEligible = false;
     if (auto client = ll::service::getClientInstance()) {
         if (auto* player = client->getLocalPlayer()) {
             local = player;
             vehicle = player->getVehicle();
-            gameplay = adaptive && !mBench.running() && !client->isShowingMenu() &&
+            gameplay = (adaptive || mAutoBench.armed) && !mBench.running() && !client->isShowingMenu() &&
                        client->getTopScreenName() == "hud_screen" && gameInForeground();
+            autoEligible = mAutoBench.armed && gameplay && snapshot && snapshot->active
+                && !client->isPrimaryLevelMultiplayer();
         }
         if (frame % 30 == 0 || frame < 4) {
             rt.vibrantVisuals.store(client->getOptions().isVibrantVisualsEnabledAndSupported(), std::memory_order_relaxed);
@@ -421,6 +521,7 @@ void Mod::afterFrame() {
     }
     mGameplayWindow = mGameplayWindow && gameplay;
     if (local != mLastLocalPlayer) {
+        mAutoBench.since.reset();
         if (mBench.running()) {
             measureTicks.store(false, std::memory_order_release);
             mBench.cancel();
@@ -441,20 +542,19 @@ void Mod::afterFrame() {
     onFrameEnd(frame);
     // The batch skip and terrain culling hooks are installed (after their checks) only once enabled.
     if (auto const* settings = rt.settings.load(std::memory_order_acquire); settings && settings->active) {
-        if (settings->config.entityCulling.skipHiddenPreparation) ensureBatchSkipHook();
-        if (settings->config.entityCulling.enabled && settings->config.entityCulling.animationThrottle) {
+        if (settings->config.entityCulling.skipHiddenPreparation && !batchSkipHookInstalled()) ensureBatchSkipHook();
+        if (settings->config.entityCulling.enabled && settings->config.entityCulling.animationThrottle && !animThrottleHookInstalled()) {
             ensureAnimThrottleHook();
         }
-        if (settings->config.system.fastGpuSubAllocator) {
+        if (settings->config.system.fastGpuSubAllocator && !gpuSubAllocHookInstalled()) {
             ensureGpuSubAllocHook();
         }
-        if (settings->config.terrain.maxVerticalDelta > 0 || settings->config.terrain.maxBelowDepth > 0
-            || settings->config.terrain.maxDistance > 0 || settings->config.terrain.foliageDistance > 0) {
+        if (settings->terrainLimits.enabled && !terrainQueueHookInstalled()) {
             ensureTerrainQueueHook();
         }
     }
     // RenderDragon's own timings for the last completed frame (read-only queries).
-    if (auto* builder = renderDragonFrameBuilder()) {
+    if (auto* builder = statsEnabled() ? renderDragonFrameBuilder() : nullptr) {
         auto const timings = builder->getLastFrameTimings();
         double const renderThread = timings.renderThreadDurationInSeconds;
         double const wait = timings.waitUntilCompletedDurationInSeconds;
@@ -474,69 +574,17 @@ void Mod::afterFrame() {
     auto const now = Clock::now();
     ++mStatsWindowFrames;
     if (now - mStatsWindowStart >= 1s) {
-        auto& c = rt.counters;
         StatsSnapshot s;
         s.frames = mStatsWindowFrames;
         s.seconds = std::chrono::duration<double>(now - mStatsWindowStart).count();
-        s.actorsSeen = c.actorsSeen.take();
-        s.actorsDistance = c.actorsDistance.take();
-        s.actorsOccluded = c.actorsOccluded.take();
-        s.actorsOtherPass = c.actorsOtherPass.take();
-        s.queueSeen = c.queueSeen.take();
-        s.queueDistance = c.queueDistance.take();
-        s.queueBehindCamera = c.queueBehindCamera.take();
-        s.queueOccluded = c.queueOccluded.take();
-        s.queueCapped = c.queueCapped.take();
-        s.blocksSeen = c.blocksSeen.take();
-        s.blocksDistance = c.blocksDistance.take();
-        s.blocksOccluded = c.blocksOccluded.take();
-        s.blocksOtherPass = c.blocksOtherPass.take();
-        s.blocksKeptForMetadata = c.blocksKeptForMetadata.take();
-        s.particlesSeen = c.particlesSeen.take();
-        s.particlesCulled = c.particlesCulled.take();
-        s.rayLookups = c.rayLookups.take();
-        s.budgetExhausted = c.budgetExhausted.take();
-        s.worldLookups = c.worldLookups.take();
-        s.actorDrawNs = c.actorDrawNs.take();
-        s.actorDrawCount = c.actorDrawCount.take();
-        s.checkNs = c.checkNs.take();
-        s.batchSkipped = c.batchSkipped.take();
-        s.nativeShadowEntries = c.nativeShadowEntries.take();
-        s.queueSkyDark = c.queueSkyDark.take();
-        s.nameTagsCulled = c.nameTagsCulled.take();
-        s.terrainChunksTotal = c.terrainChunksTotal.take();
-        s.terrainSkippedVertical = c.terrainSkippedVertical.take();
-        s.terrainSkippedDistance = c.terrainSkippedDistance.take();
-        s.terrainSkippedFoliage = c.terrainSkippedFoliage.take();
-        s.animChecked = c.animChecked.take();
-        s.animSkipped = c.animSkipped.take();
-        s.gpuAllocHits = c.gpuAllocHits.take();
-        s.gpuAllocMisses = c.gpuAllocMisses.take();
-        s.gpuFreeFast = c.gpuFreeFast.take();
-        s.gpuFreeReclaim = c.gpuFreeReclaim.take();
-        s.updateNs = c.updateNs.take();
-        s.worldPassNs = c.worldPassNs.take();
-        s.queueBuildNs = c.queueBuildNs.take();
-        s.queueCarried = c.queueCarried.take();
-        s.clientUpdateNs = c.clientUpdateNs.take();
-        s.renderFrameNs = c.renderFrameNs.take();
-        s.uiRenderNs = c.uiRenderNs.take();
-        s.endFrameNs = c.endFrameNs.take();
-        s.endFrameInnerNs = c.endFrameInnerNs.take();
-        s.levelRenderNs = c.levelRenderNs.take();
-        s.preRenderNs = c.preRenderNs.take();
-        s.skyNs = c.skyNs.take();
-        s.updateGraphicsNs = c.updateGraphicsNs.take();
-        s.ui = takeUiProbes();
-        s.rdRenderThreadUs = c.rdRenderThreadUs.take();
-        s.rdWaitUs = c.rdWaitUs.take();
-        s.rdSamples = c.rdSamples.take();
-        if (auto* builder = renderDragonFrameBuilder()) {
+        if (statsEnabled()) takeStats(rt.counters, s);
+        if (auto* builder = (adaptive || statsEnabled()) ? renderDragonFrameBuilder() : nullptr) {
             // Already in milliseconds: in-game it read ~5-6 (x1000 gave 5044 ms at 112 FPS, next to a
             // 5.8 ms render thread), so it is not seconds like the name of the other value suggests.
             s.rdGpuMs = builder->getAverageGPUTime();
             s.rdTargetMs = builder->getTargetFrameTime() * 1000.0;
         }
+        mLastStatsStart = mStatsWindowStart;
         mStatsWindowStart = now;
         mStatsWindowFrames = 0;
         if (adaptive) updateAdaptive(s);
@@ -544,14 +592,26 @@ void Mod::afterFrame() {
         mLastStats = s;
     }
 
-    {
+    if (mAutoBench.armed && mAutoBench.ready(now, autoEligible)) {
+        std::lock_guard lock(mMutex);
+        if (!mBenchStopRequest && !mBenchStartRequest) {
+            mBenchStartRequest = 30;
+            mHasRequests.store(true, std::memory_order_release);
+            logger().info("AutoBench starting: 30 seconds per side");
+        }
+    }
+    bool uiRequested = false;
+    if (mHasRequests.load(std::memory_order_acquire)) {
         std::optional<int> start;
         bool stop;
         {
             std::lock_guard lock(mMutex);
             start = std::exchange(mBenchStartRequest, std::nullopt);
             stop = std::exchange(mBenchStopRequest, false);
+            uiRequested = std::exchange(mUiProfileRequest, false);
+            mHasRequests.store(false, std::memory_order_release);
         }
+        if (stop || start) mAutoBench = {};
         if (stop) {
             measureTicks.store(false, std::memory_order_release);
             mBench.cancel();
@@ -561,6 +621,7 @@ void Mod::afterFrame() {
             auto const* settings = rt.settings.load(std::memory_order_acquire);
             if (settings && settings->active) {
                 mBenchSettings = settings;
+                mBenchFocus = {};
                 // Rounds of about 5 s per side, alternating the order, with a 1 s warm-up each.
                 mBench.start(now, *start, 1.0, std::max(1, static_cast<int>(*start / 5)));
                 measureTicks.store(false, std::memory_order_release);
@@ -577,6 +638,17 @@ void Mod::afterFrame() {
             }
         }
     }
+    auto logFrameLimit = [this](char const* source) {
+        auto client = ll::service::getClientInstance();
+        if (!client) return;
+        auto* builder = renderDragonFrameBuilder();
+        bool const foreground = gameInForeground();
+        logger().info("{} frame limit: option={} FPS, VSync={}, foreground={}, refresh={} Hz, HUD={}",
+                      source, client->getOptions().getMaxFrameRate(),
+                      builder ? (builder->isVSyncEnabled_DEPRECATED() ? "on" : "off") : "unknown",
+                      foreground, foreground ? foregroundRefreshRate() : 0,
+                      !client->isShowingMenu() && client->getTopScreenName() == "hud_screen");
+    };
     if (mBench.running() && rt.settings.load(std::memory_order_acquire) != mBenchSettings) {
         measureTicks.store(false, std::memory_order_release);
         mBench.cancel();
@@ -584,6 +656,7 @@ void Mod::afterFrame() {
         queueMessage("Benchmark cancelled: settings changed during the run.");
     }
     if (mBench.running()) {
+        mBenchFocus.observe(gameInForeground());
         auto const previous = mBench.phase();
         auto const report = mBench.frame(now);
         if (previous != mBench.phase()) {
@@ -593,6 +666,9 @@ void Mod::afterFrame() {
         }
         rt.bypass.store(mBench.bypass(), std::memory_order_relaxed);
         if (report) {
+            logFrameLimit("Benchmark");
+            logger().info("Benchmark focus: {}/{} foreground frames, {} losses (including warm-up)",
+                          mBenchFocus.foreground, mBenchFocus.frames, mBenchFocus.losses);
             logger().info("Benchmark: {}", *report);
             queueMessage("Benchmark: " + *report);
             auto const ticks = tickHookInstalled ? tickBench.report() : "Local TPS unavailable: tick hook failed.";
@@ -603,13 +679,11 @@ void Mod::afterFrame() {
 
     // UI listener profile: starts 2 s after the command (chat closed), runs 5 s.
     {
-        bool request;
-        {
-            std::lock_guard lock(mMutex);
-            request = std::exchange(mUiProfileRequest, false);
+        if (uiRequested) {
+            if (uiProfileRunning() || mUiProfileStartAt)
+                queueMessage("UI listener timing is already running; its result covers this request.");
+            else mUiProfileStartAt = now + 2s;
         }
-        if (request && (uiProfileRunning() || mUiProfileStartAt)) queueMessage("UI listener timing is already running; its result covers this request.");
-        if (request && !uiProfileRunning() && !mUiProfileStartAt) mUiProfileStartAt = now + 2s;
         if (mUiProfileStartAt && now >= *mUiProfileStartAt) {
             mUiProfileStartAt.reset();
             std::size_t const wrapped = startUiProfile();
@@ -627,24 +701,24 @@ void Mod::afterFrame() {
     }
 
     bool statsDue = false;
-    {
+    if (statsEnabled()) {
         std::lock_guard lock(mMutex);
-        if (mStatsDueAt && now >= *mStatsDueAt) {
-            mStatsDueAt.reset();
-            statsDue = true;
-        }
+        statsDue = mStatsRequest.finishIfReady(now, mLastStatsStart);
     }
     if (statsDue) {
+        logFrameLimit("Stats");
         for (auto& line : statsText()) {
             logger().info("Stats: {}", line);
             queueMessage(std::move(line));
         }
     }
 
-    std::deque<std::string> messages;
+    if (!mHasMessages.load(std::memory_order_acquire)) return;
+    std::vector<std::string> messages;
     {
         std::lock_guard lock(mMutex);
         messages.swap(mMessages);
+        mHasMessages.store(false, std::memory_order_release);
     }
     for (auto const& message : messages) showMessage(message);
 }
@@ -714,7 +788,7 @@ std::vector<std::string> Mod::statsText() {
                     runtime().bypass.load() ? " (benchmark OFF phase)" : ""),
         fmt::format("Entities/frame: {:.1f} drawn-checked, culled {:.1f} by distance + {:.1f} by occlusion, {:.1f} outside the world view",
                     s.actorsSeen / f, s.actorsDistance / f, s.actorsOccluded / f, s.actorsOtherPass / f),
-        fmt::format("Entity render queue/frame: {:.1f} full draws, switched to shadow-only {:.1f} by distance + {:.1f} off-screen ({}p{}) + {:.1f} by occlusion + {:.1f} by cap | nametags skipped {:.1f}",
+        fmt::format("Entity render queue/frame: {:.1f} candidates checked, switched to shadow-only {:.1f} by distance + {:.1f} off-screen ({}p{}) + {:.1f} by occlusion + {:.1f} by cap | nametags skipped {:.1f}",
                     s.queueSeen / f, s.queueDistance / f, s.queueBehindCamera / f,
                     runtime().frustumPlanes.load(std::memory_order_relaxed),
                     runtime().frustumPlanes.load(std::memory_order_relaxed) == 5
@@ -735,7 +809,8 @@ std::vector<std::string> Mod::statsText() {
         fmt::format("Particle emitters/frame: {:.1f} checked, {:.1f} not drawn", s.particlesSeen / f, s.particlesCulled / f),
         fmt::format("Terrain queue/frame: {:.1f} chunks (skipped {:.1f} vertical + {:.1f} distance, {:.1f} far-LOD) | hook: {}",
                     s.terrainChunksTotal / f, s.terrainSkippedVertical / f, s.terrainSkippedDistance / f,
-                    s.terrainSkippedFoliage / f, terrainQueueHookStatus()),
+                    s.terrainSkippedFoliage / f,
+                    terrainQueueHookStatus()),
         fmt::format("Cost {:.3f} ms/frame ({:.0f} cell tests, {:.0f} world lookups, budget hit {}x) | dispatcher entity draw {:.1f} us each",
                     s.checkNs / 1e6 / f, s.rayLookups / f, s.worldLookups / f, s.budgetExhausted, avgDrawUs),
         fmt::format("Frame {:.2f} ms = game update {:.2f} ms (world view {:.2f}, entity queue {:.2f}, rest {:.2f}) + {:.2f} ms outside update | queue carried over {:.1f}/frame",
@@ -807,7 +882,7 @@ bool Mod::handlePacket(Packet const& packet) {
     case CommandKind::Stats: {
         {
             std::lock_guard lock(mMutex);
-            mStatsDueAt = Clock::now() + 3s;
+            mStatsRequest.start(Clock::now(), 3s);
         }
         lines.push_back("Close the chat. Statistics for normal play follow in 3 s.");
         break;
@@ -823,8 +898,9 @@ bool Mod::handlePacket(Packet const& packet) {
             // Everything in one go: statistics (before sampling starts), UI listener timing and a
             // sampling profile with the game thread split by frame section. All of it is logged.
             std::lock_guard lock(mMutex);
-            mStatsDueAt = Clock::now() + 2s;
+            mStatsRequest.start(Clock::now(), 2s);
             mUiProfileRequest = true;
+            mHasRequests.store(true, std::memory_order_release);
         }
         if (mSampler.joinable()) mSampler.join();
         auto const dir = mSelf->getModDir() / "profiles";
@@ -836,7 +912,9 @@ bool Mod::handlePacket(Packet const& packet) {
                 for (int i = 0; i < waitTenths && !stop.stop_requested(); ++i) std::this_thread::sleep_for(100ms);
                 if (!stop.stop_requested()) {
                     logger().info("Sampling profile started ({} s)", seconds);
+                    tagPhases.store(true, std::memory_order_relaxed);
                     auto result = runSamplingProfile(seconds, dir, [&] { return stop.stop_requested(); });
+                    tagPhases.store(false, std::memory_order_relaxed);
                     logger().info("Sampling profile written to {}", result.reportPath.string());
                     for (auto& line : result.summary) {
                         logger().info("Profile: {}", line);
@@ -845,6 +923,7 @@ bool Mod::handlePacket(Packet const& packet) {
                     queueMessage("Profile saved: " + result.reportPath.filename().string());
                 }
             } catch (std::exception const& error) {
+                tagPhases.store(false, std::memory_order_relaxed);
                 logger().error("Sampling profile failed: {}", error.what());
                 queueMessage("Sampling profile failed. See the log.");
             }
@@ -890,6 +969,7 @@ bool Mod::handlePacket(Packet const& packet) {
     case CommandKind::UiProfile: {
         std::lock_guard lock(mMutex);
         mUiProfileRequest = true;
+        mHasRequests.store(true, std::memory_order_release);
         lines.push_back("Close the chat. UI listener timing starts in 2 s and reports after 5 s.");
         break;
     }
@@ -902,6 +982,7 @@ bool Mod::handlePacket(Packet const& packet) {
         {
             std::lock_guard lock(mMutex);
             mBenchStartRequest = command.seconds;
+            mHasRequests.store(true, std::memory_order_release);
         }
         lines.push_back(fmt::format(
             "Benchmark started: {0} s with Strontium bypassed and {0} s active, alternating in {1} round(s) "
@@ -915,6 +996,7 @@ bool Mod::handlePacket(Packet const& packet) {
             std::lock_guard lock(mMutex);
             mBenchStopRequest = true;
             mBenchStartRequest.reset();
+            mHasRequests.store(true, std::memory_order_release);
         }
         lines.push_back("Benchmark cancelled.");
         break;

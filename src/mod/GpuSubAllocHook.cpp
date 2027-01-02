@@ -18,6 +18,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <xmmintrin.h>
 
 #include <array>
 #include <atomic>
@@ -133,11 +134,18 @@ std::string gStatus = "not requested";
 std::mutex gPoolMapMutex;
 std::unordered_map<void*, std::unique_ptr<PoolShadow>> gPoolShadows;
 
-PoolShadow& getPoolShadow(void* pool) {
+PoolShadow& resolvePoolShadow(void* pool) {
     std::lock_guard lock(gPoolMapMutex);
     auto& ptr = gPoolShadows[pool];
     if (!ptr) ptr = std::make_unique<PoolShadow>();
     return *ptr;
+}
+
+PoolShadow& getPoolShadow(void* pool) {
+    // gPoolShadows owns separate allocations and never erases entries. A reused
+    // pool address still goes through resetShadowIfPoolReused under outerMutex.
+    static thread_local PoolLookup<PoolShadow> cache;
+    return cache.get(pool, resolvePoolShadow);
 }
 
 VanillaVec& poolFreeVec(std::uint8_t* poolBytes) noexcept {
@@ -251,6 +259,15 @@ void* freeDetour(void* self, std::uint32_t flags) {
     void* const pool = *reinterpret_cast<void* const*>(selfBytes + 0x58);
     if (backingAddr == 0 || !pool) return orig(self, flags);
 
+    // Overlap fetching the backing size with pool lookup and locking. Do not
+    // read or modify any resource before taking its normal lock.
+    auto& rt = runtime();
+    auto const* settings = rt.settings.load(std::memory_order_acquire);
+    if (settings && settings->active && settings->config.system.prefetchBacking
+        && settings->config.system.fastGpuSubAllocator && !rt.bypass.load(std::memory_order_relaxed)) {
+        _mm_prefetch(reinterpret_cast<char const*>(backingAddr + 0x38), _MM_HINT_T0);
+    }
+
     auto* const poolBytes = static_cast<std::uint8_t*>(pool);
     auto& shadow = getPoolShadow(pool);
 
@@ -273,7 +290,7 @@ void* freeDetour(void* self, std::uint32_t flags) {
 
         FreeBlockRaw neighbors[2]{};
         std::size_t neighborCount = 0;
-        if (shadow.index.extractNeighborsIfFullReclaim(freed, totalSize, neighbors, neighborCount, capacity)) {
+        if (shadow.index.releaseOrStage(freed, totalSize, neighbors, neighborCount, capacity)) {
             // Stage the 0..2 adjacent blocks into pool+0x10 so vanilla performs the full buffer
             // destruction / recycle pool return and std::list unlink.
             for (std::size_t i = 0; i < neighborCount; ++i) {
@@ -287,7 +304,6 @@ void* freeDetour(void* self, std::uint32_t flags) {
         }
 
         // Fast path (~99.9% of frees): O(log M) insert + coalesce without any memmove.
-        shadow.index.insertAndCoalesce(freed);
         std::uint32_t const allocSize = *reinterpret_cast<std::uint32_t const*>(selfBytes + 0x50);
         InterlockedExchangeAdd64(
             reinterpret_cast<volatile LONG64*>(poolBytes + 0x78),
